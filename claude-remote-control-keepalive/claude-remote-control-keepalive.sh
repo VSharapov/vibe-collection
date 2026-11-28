@@ -124,10 +124,11 @@ _wait-for-input-line-in-pane() {
 _accept-remote-control-dialog() { tmux capture-pane -p -t "$1" | grep -q 'Enable Remote Control' && tmux send-keys -t "$1" Enter; }
 
 _type-remote-control-and-confirm() {
-  local pane=$1 f=$2 i
+  local pane=$1 f=$2 i name
+  name=$(_field "$f" name)  # pass the session's own name, or claude.ai gets a random one (glaive-piped-eagle)
   _wait-for-input-line-in-pane "$pane" || { echo "no prompt"; return 1; }
   ! _pane-has-unsent-draft "$pane" || { echo "draft"; return 1; }
-  tmux send-keys -t "$pane" -l /remote-control
+  tmux send-keys -t "$pane" -l "/remote-control${name:+ $name}"
   sleep 1
   tmux send-keys -t "$pane" Enter
   for i in $(seq "$RC_KEEPALIVE_WAIT"); do
