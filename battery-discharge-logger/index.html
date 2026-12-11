@@ -41,6 +41,7 @@ button.pri{background:var(--accent);color:#04261d;border-color:var(--accent)}
 button.warnb{background:#3a2c0e;border-color:#6b5014;color:var(--warn)}
 button.danger{background:#3a1218;border-color:#6b1d27;color:#ff8792}
 button.ghost{background:transparent}
+button.icon{display:inline-flex;align-items:center;justify-content:center;width:40px;padding:0;color:var(--muted)}
 button.sm{min-height:36px;padding:6px 10px;font-size:13px;border-radius:9px;flex:0 0 auto}
 button:disabled{opacity:.35}
 .timerow{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1px solid var(--line);font-size:13px;color:var(--muted)}
@@ -183,7 +184,7 @@ footer{color:var(--muted);font-size:12px;text-align:center;padding:10px}
     <canvas id="chart"></canvas>
     <div class="legend">
       <span><i style="background:var(--accent)"></i>measured</span>
-      <span><i style="background:var(--ref)"></i>approx. model: 100/80/60/40/20% health at this C-rate</span>
+      <span><i style="background:var(--ref)"></i>approx % health</span>
       <span><i style="background:var(--accent2)"></i>fit</span>
       <span><i style="background:var(--warn)"></i>warning</span>
       <span><i style="background:var(--bad)"></i>cutoff</span>
@@ -223,7 +224,7 @@ footer{color:var(--muted);font-size:12px;text-align:center;padding:10px}
 </details>
 
 <section class="card">
-  <h2>Data</h2>
+  <h2>Data<span class="sp"></span><button class="sm icon" id="btnRuns" title="Archived runs" aria-label="Archived runs"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9"/><path d="M10 13h4"/></svg></button></h2>
   <div class="row">
     <button id="btnCsv">Export CSV</button>
     <button id="btnJson">Export JSON</button>
@@ -682,6 +683,7 @@ function runsModal(){
   });
 }
 longPress($('title'),700,runsModal);
+$('btnRuns').onclick=runsModal;
 
 /* factory reset — plain DOM, independent of app state, so it works even when the app is broken */
 function rawDump(){const o={};try{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k.startsWith('bdl.'))o[k]=localStorage.getItem(k)}}catch(e){}return JSON.stringify(o,null,1)}
