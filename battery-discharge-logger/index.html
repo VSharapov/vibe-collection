@@ -1,0 +1,785 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0f14">
+<title>Discharge logger</title>
+<style>
+:root{
+  --bg:#0b0f14; --panel:#121821; --panel2:#18202b; --line:#243041; --text:#e6edf5; --muted:#8a99ab;
+  --accent:#3ee0b5; --accent2:#4aa8ff; --warn:#ffb020; --bad:#ff4d5e; --good:#3ee07a; --ref:#7d8aa0;
+  --r:14px; --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Roboto Mono",monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
+body{padding:0 12px calc(24px + env(safe-area-inset-bottom))}
+main{max-width:980px;margin:0 auto}
+.grid2{display:grid;gap:12px}
+@media(min-width:860px){.grid2{grid-template-columns:1fr 1fr}}
+header{display:flex;align-items:center;gap:10px;padding:14px 2px 10px;position:sticky;top:0;background:linear-gradient(var(--bg) 80%,transparent);z-index:5}
+header h1{font-size:17px;margin:0;font-weight:650;letter-spacing:.2px;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+header h1 small{color:var(--muted);font-weight:400}
+.badge{padding:6px 11px;border-radius:999px;font-weight:700;font-size:12px;letter-spacing:.5px;text-transform:uppercase;background:#1d2a22;color:var(--good);border:1px solid #2b4a37;white-space:nowrap}
+.badge.warn{background:#2e2410;color:var(--warn);border-color:#5c4613}
+.badge.bad{background:var(--bad);color:#fff;border-color:var(--bad);animation:pulse 1s infinite}
+.badge.idle{background:#1a212b;color:var(--muted);border-color:var(--line)}
+@keyframes pulse{50%{opacity:.55}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:14px;margin-bottom:12px}
+.card h2{font-size:12px;text-transform:uppercase;letter-spacing:1.2px;color:var(--muted);margin:0 0 10px;font-weight:600;display:flex;align-items:center;gap:8px}
+.card h2 .sp{flex:1}
+.alarm-banner{display:none;background:var(--bad);color:#fff;font-weight:800;text-align:center;padding:14px;border-radius:var(--r);margin-bottom:12px;font-size:20px;animation:pulse 1s infinite}
+.alarm-banner.on{display:block}
+.clock{font:700 64px/1 var(--mono);text-align:center;letter-spacing:1px;font-variant-numeric:tabular-nums;margin:4px 0 2px}
+.clock.paused{color:var(--warn)} .clock.idle{color:var(--muted)}
+.clocksub{text-align:center;color:var(--muted);font-size:13px;margin-bottom:12px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.row>*{flex:1}
+button{font:inherit;color:var(--text);background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:12px 14px;min-height:48px;font-weight:600;cursor:pointer;touch-action:manipulation}
+button:active{transform:scale(.97)}
+button.pri{background:var(--accent);color:#04261d;border-color:var(--accent)}
+button.warnb{background:#3a2c0e;border-color:#6b5014;color:var(--warn)}
+button.danger{background:#3a1218;border-color:#6b1d27;color:#ff8792}
+button.ghost{background:transparent}
+button.icon{display:inline-flex;align-items:center;justify-content:center;width:40px;padding:0;color:var(--muted)}
+button.sm{min-height:36px;padding:6px 10px;font-size:13px;border-radius:9px;flex:0 0 auto}
+button:disabled{opacity:.35}
+.timerow{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1px solid var(--line);font-size:13px;color:var(--muted)}
+.timerow label{display:flex;align-items:center;gap:6px}
+input,select,textarea{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px;min-height:44px;width:100%}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--accent2);outline-offset:-1px}
+.timerow input{width:auto;min-height:36px;padding:6px 8px}
+.offset{font-family:var(--mono);min-width:56px;text-align:center;color:var(--text)}
+.bigin{display:flex;gap:10px}
+.bigin input{font:700 44px/1 var(--mono);text-align:center;padding:14px 8px;min-height:84px;border-width:2px;border-color:#2f3e52;flex:1;min-width:0}
+.bigin button{font-size:22px;min-width:110px;border-radius:14px}
+.unit{position:relative;flex:1;display:flex}
+.unit::after{content:"V";position:absolute;right:14px;top:50%;transform:translateY(-50%);color:var(--muted);font:600 20px var(--mono);pointer-events:none}
+.blocks{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;margin-top:10px}
+.blocks input{font:600 22px var(--mono);text-align:center}
+.blocks label{font-size:12px;color:var(--muted)}
+.imb{margin-top:8px;font-size:13px;color:var(--muted)}
+.imb.bad{color:var(--bad);font-weight:700}
+.toggles{display:flex;gap:14px;flex-wrap:wrap;margin-top:10px;font-size:14px;color:var(--muted);align-items:center}
+.toggles label{display:flex;gap:6px;align-items:center}
+.toggles input[type=checkbox]{width:20px;height:20px;min-height:0;accent-color:var(--accent)}
+.toggles input[type=number]{width:74px;min-height:34px;padding:4px 8px}
+.stats{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+@media(min-width:560px){.stats{grid-template-columns:repeat(4,1fr)}}
+.stat{background:var(--panel2);border-radius:12px;padding:10px 12px;border:1px solid var(--line)}
+.stat .k{font-size:11px;text-transform:uppercase;letter-spacing:1px;color:var(--muted)}
+.stat .v{font:700 24px/1.2 var(--mono);font-variant-numeric:tabular-nums;margin-top:2px}
+.stat .s{font-size:12px;color:var(--muted);margin-top:2px}
+.caveat{font-size:12px;color:var(--muted);margin-top:8px}
+.hfit{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+.hhead{display:flex;align-items:center;gap:8px}.hhead .k{flex:1;font-size:11px;text-transform:uppercase;letter-spacing:1px;color:var(--muted)}
+.htext{font:600 15px/1.35 system-ui;margin:4px 0 6px}
+.conf{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.6px;padding:3px 8px;border-radius:999px;background:var(--panel2);border:1px solid var(--line);color:var(--muted)}
+.conf.high{color:var(--good);border-color:#2b4a37}.conf.medium{color:var(--warn);border-color:#5c4613}.conf.low{color:#ff8792;border-color:#6b1d27}
+#hchart{height:96px}
+.s0row[hidden]{display:none}
+.s0row{display:flex;align-items:center;gap:10px;margin-top:8px;font-size:14px;color:var(--muted)}
+.s0row input{flex:1;min-height:0;padding:0;accent-color:var(--accent2)}.s0row b{min-width:44px;text-align:right;color:var(--text)}
+canvas{width:100%;height:300px;display:block;touch-action:pan-y}
+.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-top:8px}
+.legend i{display:inline-block;width:16px;height:3px;vertical-align:middle;margin-right:5px;border-radius:2px}
+.tablewrap{overflow-x:auto;margin:0 -14px;padding:0 14px}
+table{border-collapse:collapse;width:100%;font:13px var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}
+th{color:var(--muted);font-weight:500;text-align:right;padding:6px 8px;border-bottom:1px solid var(--line);font-family:system-ui,sans-serif;font-size:11px;text-transform:uppercase;letter-spacing:.5px}
+td{text-align:right;padding:9px 8px;border-bottom:1px solid #1b2431}
+td:first-child,th:first-child{text-align:left}
+tr.below td{color:var(--bad)} tr.nearw td{color:var(--warn)}
+td .act{display:flex;gap:4px;justify-content:flex-end}
+td button{min-height:32px;padding:4px 9px;font-size:12px;border-radius:8px}
+.neg{color:#ff9aa4} .pos{color:#9af0c9}
+.empty{color:var(--muted);text-align:center;padding:20px;font-family:system-ui}
+.noselect{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.run{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:8px}
+.run b{display:block}.run .muted{font-size:12px}
+.run .row{margin-top:8px}.run button{min-height:38px;padding:6px 10px;font-size:13px}
+.pressing{transition:color 3s linear;color:var(--bad)!important}
+details.card>summary{list-style:none;cursor:pointer;font-size:12px;text-transform:uppercase;letter-spacing:1.2px;color:var(--muted);font-weight:600;display:flex;align-items:center;gap:8px}
+details.card>summary::-webkit-details-marker{display:none}
+details.card>summary::before{content:"▸";transition:transform .2s}
+details[open].card>summary::before{transform:rotate(90deg)}
+details.card>summary .sp{flex:1}
+.form{display:grid;grid-template-columns:repeat(2,1fr);gap:10px 12px;margin-top:12px}
+.form .full{grid-column:1/-1}
+.form label{display:block;font-size:12px;color:var(--muted);margin-bottom:4px}
+.form .calc{font-size:12px;color:var(--accent);margin-top:4px;font-family:var(--mono)}
+.form .pair{display:flex;gap:6px}
+.summary{border-color:#2e4a63;background:linear-gradient(160deg,#13202e,#121821)}
+.verdict{font-size:30px;font-weight:800;margin:4px 0 8px}
+.verdict.good{color:var(--good)} .verdict.worn{color:var(--warn)} .verdict.replace{color:var(--bad)}
+.bar{height:10px;border-radius:6px;background:var(--panel2);overflow:hidden;margin:6px 0 10px}
+.bar>div{height:100%;background:var(--accent)}
+.modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:flex-end;justify-content:center;z-index:50;padding:12px}
+.modal-bg.on{display:flex}
+@media(min-width:600px){.modal-bg{align-items:center}}
+.modal{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:18px;width:100%;max-width:440px;max-height:90vh;overflow:auto}
+.modal h3{margin:0 0 12px;font-size:18px}
+.modal p{color:var(--muted);margin:0 0 14px}
+.modal .form{margin-top:0}
+.modal .row{margin-top:14px}
+.toasts{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(16px + env(safe-area-inset-bottom));z-index:60;display:flex;flex-direction:column;gap:8px;align-items:center;pointer-events:none;width:calc(100% - 32px);max-width:420px}
+.toast{background:#223044;border:1px solid #33465f;color:var(--text);padding:10px 16px;border-radius:12px;font-size:14px;box-shadow:0 8px 30px rgba(0,0,0,.4);animation:tin .2s}
+.toast.bad{background:#4a1820;border-color:#7a2633}
+@keyframes tin{from{opacity:0;transform:translateY(8px)}}
+.muted{color:var(--muted)}
+.mono{font-family:var(--mono)}
+footer{color:var(--muted);font-size:12px;text-align:center;padding:10px}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1 id="title" class="noselect">Discharge logger</h1>
+  <span id="badge" class="badge idle">Idle</span>
+</header>
+
+<div id="alarmBanner" class="alarm-banner">⚠ CUTOFF REACHED — STOP LOAD</div>
+
+<div class="grid2">
+<div>
+  <section class="card">
+    <div id="clock" class="clock idle">00:00</div>
+    <div id="clocksub" class="clocksub">Not started</div>
+    <div class="row">
+      <button id="btnStart" class="pri">Start</button>
+      <button id="btnPause" class="warnb">Pause</button>
+      <button id="btnStop" class="danger">Stop</button>
+      <button id="btnReset" class="ghost" style="flex:0 0 auto">Reset</button>
+    </div>
+    <div class="timerow">
+      <label>Start <input id="startTime" type="time" step="1"></label>
+      <button class="sm" id="startNow">now</button>
+      <span style="display:flex;gap:6px;align-items:center;margin-left:auto">Offset
+      <button class="sm" data-off="-10">−10</button><button class="sm" data-off="-1">−1</button>
+      <span id="offsetVal" class="offset" title="tap to zero">+0s</span>
+      <button class="sm" data-off="1">+1</button><button class="sm" data-off="10">+10</button></span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Log voltage <span class="sp"></span><button class="sm" id="btnPast">+ past / paste</button><button class="sm" id="btnUndo">Undo</button></h2>
+    <form id="logForm" class="bigin" autocomplete="off">
+      <div class="unit"><input id="vIn" inputmode="decimal" placeholder="24.00" enterkeyhint="done"></div>
+      <button class="pri" type="submit">Log</button>
+    </form>
+    <div id="blockIns" class="blocks" hidden></div>
+    <div id="imb" class="imb" hidden></div>
+    <div class="toggles">
+      <label><input type="checkbox" id="perBlock"> Per-block</label>
+      <label><input type="checkbox" id="remOn"> Remind every</label>
+      <label><input type="number" id="remSec" min="5" step="5"> s</label>
+    </div>
+  </section>
+</div>
+
+<div>
+  <section class="card">
+    <div class="stats">
+      <div class="stat"><div class="k">Last</div><div class="v" id="sLast">—</div><div class="s" id="sLastSub">&nbsp;</div></div>
+      <div class="stat"><div class="k">ΔV/min</div><div class="v" id="sRate">—</div><div class="s" id="sRateSub">slope last N</div></div>
+      <div class="stat"><div class="k">To cutoff</div><div class="v" id="sEta">—</div><div class="s" id="sEtaSub">chemistry fit</div></div>
+      <div class="stat"><div class="k">Ah out</div><div class="v" id="sAh">—</div><div class="s" id="sAhSub">&nbsp;</div></div>
+    </div>
+    <div class="hfit">
+      <div class="hhead"><span class="k">Health estimate</span><span id="hConf" class="conf"></span></div>
+      <div id="hText" class="htext">Needs 3+ readings</div>
+      <canvas id="hchart"></canvas>
+      <div class="toggles" style="margin-top:6px">
+        <label><input type="checkbox" id="autoS0"> Auto-guess starting charge</label>
+      </div>
+      <div id="s0Row" class="s0row" hidden><span>Start charge</span><input type="range" id="s0" min="5" max="100" step="1"><b id="s0Val" class="mono"></b></div>
+    </div>
+    <div class="caveat">Fits the chemistry model (health × starting charge) to every reading, so a partial run still counts. Curve shape is approximate; confidence grows as readings follow it, especially into the knee.</div>
+  </section>
+
+  <section class="card">
+    <h2>Voltage vs elapsed<span class="sp"></span><label class="muted" style="text-transform:none;letter-spacing:0;display:flex;gap:6px;align-items:center;font-weight:400"><input type="checkbox" id="refOn" style="width:18px;height:18px;min-height:0;accent-color:var(--accent)"> health curves</label></h2>
+    <canvas id="chart"></canvas>
+    <div class="legend">
+      <span><i style="background:var(--accent)"></i>measured</span>
+      <span><i style="background:var(--ref)"></i>approx % health</span>
+      <span><i style="background:var(--accent2)"></i>chemistry fit</span>
+      <span><i style="background:var(--warn)"></i>warning</span>
+      <span><i style="background:var(--bad)"></i>cutoff</span>
+    </div>
+  </section>
+</div>
+</div>
+
+<section id="summary" class="card summary" hidden></section>
+
+<section class="card">
+  <h2>Readings <span class="sp"></span><span id="count" class="muted" style="text-transform:none;letter-spacing:0"></span></h2>
+  <div class="tablewrap"><table>
+    <thead><tr><th>#</th><th>Wall</th><th>Elapsed</th><th>V pack</th><th>V/blk</th><th>V/cell</th><th>ΔV</th><th>ΔV/min</th><th>Ah</th><th>Blocks</th><th></th></tr></thead>
+    <tbody id="tbody"></tbody>
+  </table></div>
+</section>
+
+<details class="card" id="paramsCard">
+  <summary>Test parameters <span class="sp"></span><span id="paramsSum" class="mono" style="text-transform:none;letter-spacing:0;color:var(--accent)"></span></summary>
+  <div class="form">
+    <div class="full"><label>Test name</label><input id="pName"></div>
+    <div class="full"><label>Notes</label><textarea id="pNotes" rows="2"></textarea></div>
+    <div><label>Chemistry</label><select id="pChem"><option value="agm">AGM / SLA</option><option value="flooded">Flooded lead-acid</option><option value="lfp">LiFePO4</option></select></div>
+    <div><label>Ambient °C</label><input id="pTemp" inputmode="decimal"></div>
+    <div><label>Cells / block</label><input id="pCells" inputmode="numeric"></div>
+    <div><label>Blocks in series</label><input id="pBlocks" inputmode="numeric"><div class="calc" id="cNom"></div></div>
+    <div><label>Rated Ah @20h</label><input id="pCap" inputmode="decimal"></div>
+    <div><label>Discharge current A</label><input id="pCur" inputmode="decimal"><div class="calc" id="cC"></div></div>
+    <div><label>Cutoff V/cell</label><input id="pCutCell" inputmode="decimal"></div>
+    <div><label>Cutoff V pack</label><input id="pCutPack" inputmode="decimal"></div>
+    <div><label>Warning V pack <span id="warnAuto" class="muted"></span></label><input id="pWarn" inputmode="decimal" placeholder="auto"></div>
+    <div><label>Expected runtime min <span id="expAuto" class="muted"></span></label><input id="pExp" inputmode="decimal" placeholder="auto"><div class="calc" id="cExp"></div></div>
+    <div><label>Fit last N readings</label><input id="pFitN" inputmode="numeric"></div>
+    <div><label>Start date</label><input id="pDate" type="date"></div>
+  </div>
+</details>
+
+<section class="card">
+  <h2>Data<span class="sp"></span><button class="sm icon" id="btnRuns" title="Archived runs" aria-label="Archived runs"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9"/><path d="M10 13h4"/></svg></button></h2>
+  <div class="row">
+    <button id="btnCsv">Export CSV</button>
+    <button id="btnJson">Export JSON</button>
+    <button id="btnImport">Import JSON</button>
+    <button id="btnCopy">Copy as text</button>
+  </div>
+  <div class="row" style="margin-top:8px"><button id="btnNew" class="danger">Archive &amp; new test</button></div>
+  <input type="file" id="fileIn" accept="application/json,.json" hidden>
+</section>
+<footer>Auto-saved on this device · works offline</footer>
+</main>
+
+<div id="modalBg" class="modal-bg"><div class="modal" id="modal"></div></div>
+<div id="toasts" class="toasts"></div>
+
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const KEY='bdl.v1';
+/* Per-chemistry: Peukert k, minutes to cutoff at 1C (anchor), max deliverable fraction of rated Ah (low-rate cap),
+   and a per-cell voltage model: V = OCV(SoC) + surface charge − polarisation(C) − knee(SoC,C) − collapse(SoC).
+   AGM params fitted so a healthy pack at 1C reproduces the classic 1C table (11.70 → 10.20 V/block over 0–33 min). */
+const CHEM={
+  agm:{cells:6,cutCell:1.67,k:1.15,anchor:35,capMax:1.05,m:{e0:1.98,e1:0.15,top:0,topw:1,a:0.0458,c0:0.02,K:0.167,w:0.134,surf:0.13,cs:0.01,col:0.4,colw:0.01}},
+  flooded:{cells:6,cutCell:1.75,k:1.25,anchor:30,capMax:1.05,m:{e0:1.97,e1:0.15,top:0,topw:1,a:0.052,c0:0.02,K:0.18,w:0.13,surf:0.12,cs:0.01,col:0.4,colw:0.01}},
+  lfp:{cells:4,cutCell:2.50,k:1.03,anchor:57,capMax:1.0,m:{e0:3.20,e1:0.10,top:0.10,topw:0.04,a:0.03,c0:0.05,K:0.25,w:0.05,surf:0.08,cs:0.01,col:0.9,colw:0.012}}
+};
+const HEALTH=[1,0.8,0.6,0.4,0.2];
+const SEED=[['10:26:30',23.25],['10:27:30',23.12],['10:28:30',23.06],['10:29:30',23.03],['10:30:30',22.98]];
+
+function defaults(){
+  return {id:uid(),created:Date.now(),params:{name:'',notes:'',chem:'agm',cells:6,blocks:2,cap:9,cur:9,cutCell:1.67,warn:null,exp:null,temp:'',fitN:5,autoS0:true,s0:100,perBlock:false,remOn:false,remSec:60,refOn:true},
+    timer:{status:'idle',start:null,pauses:[],stoppedAt:null,offset:0},readings:[],alert:0,nextId:1};
+}
+function uid(){return Date.now().toString(36)+Math.random().toString(36).slice(2,7)}
+let S=defaults(), ARCH=[], undoStack=[];
+
+/* ---------- storage ----------
+   bdl.v2 = {cur: run, archive: [run...]}. A run = {id, created, params, timer, readings, alert, nextId}. */
+const KEY2='bdl.v2';
+function save(){try{localStorage.setItem(KEY2,JSON.stringify({cur:S,archive:ARCH}))}catch(e){}}
+function okRun(o){return o&&o.params&&o.timer&&Array.isArray(o.readings)}
+function load(){
+  let raw=null;try{raw=localStorage.getItem(KEY2)}catch(e){}
+  if(raw){const o=JSON.parse(raw);  // a throw here lands in the boot rescue screen
+    if(o&&okRun(o.cur)){S=merge(o.cur);ARCH=(o.archive||[]).filter(okRun).map(merge);return}}
+  let old=null;try{old=localStorage.getItem(KEY)}catch(e){}
+  if(old){try{const o=JSON.parse(old);if(okRun(o)){S=merge(o);
+      if(S.readings.some(r=>r.demo)&&(!S.params.name||/APC BX1500M · APCRBC124/.test(S.params.name)))Object.assign(S.params,DEMO_P);
+      S.readings.forEach(r=>delete r.demo);save();try{localStorage.removeItem(KEY)}catch(e){}return}}catch(e){}}
+  S=demoRun();
+}
+function merge(o){const d=defaults();const r={...d,...o,params:{...d.params,...o.params},timer:{...d.timer,...o.timer}};if(!o.id)r.id=uid();if(!o.created)r.created=(o.timer&&o.timer.start)||Date.now();r.nextId=Math.max(r.nextId||1,...r.readings.map(x=>(x.id|0)+1));return r}
+const DEMO_P={name:'Demo · APC BX1500M sample',notes:'APCRBC124: 2× 12V 9Ah AGM in series, 9 A constant load. Sample readings 10:26:30–10:30:30.'};
+function demoRun(){const r=defaults();Object.assign(r.params,DEMO_P);r.timer.start=todayAt('10:26:30');r.timer.startManual=true;
+  r.readings=SEED.map(([t,v])=>({id:r.nextId++,t:todayAt(t),v,b:null}));r.created=r.timer.start;return r}
+function todayAt(hms,ref){const d=ref?new Date(ref):new Date();const [h,m,s]=hms.split(':').map(Number);d.setHours(h,m||0,s||0,0);return d.getTime()}
+
+/* ---------- derived ---------- */
+const P=()=>S.params;
+const nCells=()=>Math.max(1,P().cells*P().blocks);
+const cutPack=()=>P().cutCell*nCells();
+const warnPack=()=>P().warn!=null?P().warn:cutPack()+0.5;
+const nomPack=()=>({agm:2,flooded:2,lfp:3.2}[P().chem])*nCells();
+const cRate=()=>P().cur/P().cap;
+const fC=()=>{const c=cRate();return(c>=0.1?c.toFixed(2):+c.toPrecision(2))+' C'};
+const chem=()=>CHEM[P().chem]||CHEM.agm;
+function autoExp(){const c=chem(),p=P();const ah=Math.min(c.capMax*p.cap,p.cap*c.anchor/60*Math.pow(p.cap/p.cur,c.k-1));return ah/p.cur*60}
+const expMin=()=>P().exp!=null?P().exp:autoExp();
+function startMs(){return S.timer.start!=null?S.timer.start:(S.readings[0]?S.readings[0].t:null)}
+function pausedBefore(t){let s=0;for(const p of S.timer.pauses){const to=p.to==null?Date.now():p.to;if(p.from<t)s+=Math.max(0,Math.min(to,t)-p.from)}return s}
+function elapsedOf(t){const st=startMs();if(st==null)return 0;return (t-st-pausedBefore(t))/1000+S.timer.offset}
+function wallFromElapsed(e){let t=startMs()+(e-S.timer.offset)*1000;for(const p of [...S.timer.pauses].sort((a,b)=>a.from-b.from)){if(p.from<t)t+=(p.to==null?Date.now():p.to)-p.from}return Math.round(t)}
+/* generated reference curves */
+function vCell(s,C,h){const m=chem().m;s=Math.min(1,Math.max(0,s));
+  const drop=m.a*Math.log(1+C/m.c0)*(1+0.3*(1-h));               // polarisation + IR, grows with C-rate (worse when worn)
+  const knee=m.K*Math.min(1.6,0.35+0.65*Math.sqrt(C))*Math.exp(-s/m.w); // end-of-discharge knee, sharper at high C
+  const surf=m.surf*Math.exp(-(1-s)/0.15)/(1+C/m.cs);             // surface charge, only visible at very low C
+  const top=m.top*Math.exp(-(1-s)/m.topw);
+  return m.e0+m.e1*s+top+surf-drop-knee-m.col*Math.exp(-s/m.colw)}
+const T100=()=>expMin()*60;                                        // seconds to empty, healthy pack, at this current
+function curveV(tSec,h){return vCell(1-tSec/(h*T100()),cRate(),h)*nCells()}
+function sAtV(vPack,h){const v=vPack/nCells(),C=cRate();if(vCell(1,C,h)<=v)return 1;if(vCell(0,C,h)>=v)return 0;let lo=0,hi=1;for(let i=0;i<50;i++){const mid=(lo+hi)/2;vCell(mid,C,h)<v?lo=mid:hi=mid}return(lo+hi)/2}
+const curveCut=h=>(1-sAtV(cutPack(),h))*h*T100();                  // seconds to cutoff on curve h
+const curveTimeAt=(vPack,h)=>(1-sAtV(vPack,h))*h*T100();
+/* chemistry fit: grid over health h (5–130%) × starting charge s0 (5–100%, or fixed by slider).
+   Profile SSE over s0 for each h → approximate posterior over health (σ floored at 6 mV/cell, inflated for correlated model error). */
+const HGRID=Array.from({length:126},(_,i)=>(i+5)/100);
+let fitCache={key:null,val:null};
+function chemFit(rs){
+  const p=P(),fixed=p.autoS0?null:p.s0/100;
+  const key=JSON.stringify([rs.map(r=>[Math.round(r.e),r.v]),p.chem,p.cells,p.blocks,p.cap,p.cur,p.exp,fixed]);
+  if(fitCache.key===key)return fitCache.val;
+  let val=null;
+  let pts=rs.filter(r=>r.e>=0).map(r=>({e:r.e,v:r.v}));
+  if(pts.length>=3){
+    if(pts.length>150){const k=pts.length/150;pts=Array.from({length:150},(_,i)=>pts[Math.floor(i*k)])}
+    const C=cRate(),N=nCells(),T=T100();
+    const S0=fixed!=null?[fixed]:Array.from({length:96},(_,i)=>(i+5)/100);
+    const prof=HGRID.map(h=>{let best=Infinity,bs=null;const hT=h*T;
+      for(const s0 of S0){let sse=0;for(const r of pts){const d=vCell(s0-r.e/hT,C,h)*N-r.v;sse+=d*d;if(sse>=best)break}if(sse<best){best=sse;bs=s0}}
+      return{h,sse:best,s0:bs}});
+    let bi=0;prof.forEach((q,i)=>{if(q.sse<prof[bi].sse)bi=i});const b=prof[bi],n=pts.length;
+    const sig=Math.max(0.006*N,Math.sqrt(b.sse/n)),k=Math.max(1,n/10);
+    const w=prof.map(q=>Math.exp(-(q.sse-b.sse)/(2*sig*sig*k)));const tot=w.reduce((a,x)=>a+x,0);const pd=w.map(x=>x/tot);
+    let c=0,lo=null,hi=null;pd.forEach((x,i)=>{c+=x;if(lo==null&&c>=0.16)lo=HGRID[i];if(hi==null&&c>=0.84)hi=HGRID[i]});
+    const wid=hi-lo,conf=n>=8&&wid<=0.12?'high':n>=4&&wid<=0.3?'medium':'low';
+    const tCut=(b.s0-sAtV(cutPack(),b.h))*b.h*T;
+    val={h:b.h,s0:b.s0,lo,hi,conf,rms:Math.sqrt(b.sse/n),pd,n,tCut,fixed:fixed!=null};
+  }
+  fitCache={key,val};return val;
+}
+const fitV=(mf,t)=>vCell(mf.s0-t/(mf.h*T100()),cRate(),mf.h)*nCells();
+
+function rows(){
+  const rs=[...S.readings].sort((a,b)=>a.t-b.t);
+  return rs.map((r,i)=>{
+    const e=elapsedOf(r.t),p=rs[i-1],pe=p?elapsedOf(p.t):null;
+    const dv=p?r.v-p.v:null,dt=p?(e-pe)/60:null;
+    return {...r,i:i+1,e,vb:r.v/P().blocks,vc:r.v/nCells(),dv,rate:p&&dt>0?dv/dt:null,ah:P().cur*Math.max(0,e)/3600};
+  });
+}
+function fit(rs){
+  const n=Math.min(rs.length,Math.max(2,P().fitN|0));if(rs.length<2)return null;
+  const pts=rs.slice(-n).map(r=>[r.e/60,r.v]);
+  const mx=pts.reduce((s,p)=>s+p[0],0)/pts.length,my=pts.reduce((s,p)=>s+p[1],0)/pts.length;
+  let sxx=0,sxy=0;for(const[x,y]of pts){sxx+=(x-mx)**2;sxy+=(x-mx)*(y-my)}
+  if(sxx===0)return null;const m=sxy/sxx;return{m,b:my-m*mx,n:pts.length,x0:pts[0][0]};
+}
+function cutoffCross(rs){const c=cutPack();for(let i=0;i<rs.length;i++)if(rs[i].v<=c){if(i===0)return rs[0].e;const a=rs[i-1],b=rs[i];return a.e+(b.e-a.e)*(a.v-c)/(a.v-b.v)}return null}
+function level(rs){const l=rs[rs.length-1];if(!l)return 0;return l.v<=cutPack()?2:l.v<=warnPack()?1:0}
+
+/* ---------- formatting ---------- */
+const p2=x=>String(x).padStart(2,'0');
+function fmtE(sec){if(sec==null||!isFinite(sec))return'—';const neg=sec<0;sec=Math.abs(Math.round(sec));const d=Math.floor(sec/86400),h=Math.floor(sec%86400/3600),m=Math.floor(sec%3600/60),s=sec%60;
+  const body=d?`${d}d ${p2(h)}:${p2(m)}:${p2(s)}`:h?`${h}:${p2(m)}:${p2(s)}`:`${m}:${p2(s)}`;return(neg?'−':'')+body}
+function fmtClock(sec){sec=Math.max(0,Math.floor(sec));const d=Math.floor(sec/86400),h=Math.floor(sec%86400/3600),m=Math.floor(sec%3600/60),s=sec%60;return d?`${d}d ${p2(h)}:${p2(m)}`:h?`${h}:${p2(m)}:${p2(s)}`:`${p2(m)}:${p2(s)}`}
+/* human duration with auto units: 42s · 34m 12s · 5h 20m · 3d 4h */
+function fmtDur(sec){if(sec==null||!isFinite(sec))return'—';const neg=sec<0;sec=Math.abs(Math.round(sec));let o;
+  if(sec<60)o=sec+'s';else if(sec<3600)o=Math.floor(sec/60)+'m '+p2(sec%60)+'s';else if(sec<86400)o=Math.floor(sec/3600)+'h '+p2(Math.floor(sec%3600/60))+'m';else o=Math.floor(sec/86400)+'d '+Math.floor(sec%86400/3600)+'h';return(neg?'−':'')+o}
+function fmtT(t){const d=new Date(t);return[d.getHours(),d.getMinutes(),d.getSeconds()].map(x=>String(x).padStart(2,'0')).join(':')}
+const f=(x,d=2)=>x==null||!isFinite(x)?'—':x.toFixed(d);
+const sg=(x,d=2)=>x==null||!isFinite(x)?'—':(x>0?'+':x<0?'−':'')+Math.abs(x).toFixed(d);
+const num=s=>{if(s==null)return NaN;s=String(s).trim().replace(',','.');return s===''?NaN:Number(s)};
+function parseElapsed(s){s=String(s).trim();if(!s)return NaN;const neg=s[0]==='-'||s[0]==='−';if(neg)s=s.slice(1).trim();
+  const u=s.match(/^([\d.]+)\s*(s|m|min|h|d)$/i);if(u){const v=Number(u[1])*{s:1,m:60,min:60,h:3600,d:86400}[u[2].toLowerCase()];return neg?-v:v}
+  let dd=0;const dm=s.match(/^(\d+)d\s*(.*)$/);if(dm){dd=Number(dm[1])*86400;s=dm[2]||'0:00'}
+  const p=s.split(':').map(Number);if(p.some(isNaN))return NaN;let v=dd+(p.length===3?p[0]*3600+p[1]*60+p[2]:p.length===2?p[0]*60+p[1]:p[0]*60);return neg?-v:v}
+function parseWall(s){s=String(s).trim();if(!/^\d{1,2}:\d{2}(:\d{2})?$/.test(s))return NaN;const st=startMs();let t=todayAt(s,st!=null?st:undefined);if(st!=null){if(t<st-12*3600e3)t+=86400e3;else if(t>st+12*3600e3)t-=86400e3}return t}
+
+/* ---------- audio / vibrate / wakelock ---------- */
+let AC=null;
+function audio(){try{if(!AC)AC=new(window.AudioContext||window.webkitAudioContext)();if(AC.state==='suspended')AC.resume()}catch(e){}return AC}
+function beep(seq){const ac=audio();if(!ac)return;let t=ac.currentTime+.02;for(const[fr,dur,gap]of seq){try{const o=ac.createOscillator(),g=ac.createGain();o.type='square';o.frequency.value=fr;g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(.25,t+.01);g.gain.exponentialRampToValueAtTime(.0001,t+dur);o.connect(g).connect(ac.destination);o.start(t);o.stop(t+dur+.02)}catch(e){}t+=dur+(gap||.08)}}
+function vib(p){try{navigator.vibrate&&navigator.vibrate(p)}catch(e){}}
+const ALARMS={
+  remind(){beep([[880,.12]]);vib(120)},
+  warn(){beep([[700,.18],[700,.18]]);vib([200,100,200])},
+  cut(){beep([[1000,.35,.12],[1000,.35,.12],[1000,.35,.12],[1300,.6]]);vib([500,150,500,150,800])}
+};
+let wake=null;
+async function wakeOn(){try{if('wakeLock'in navigator&&!wake){wake=await navigator.wakeLock.request('screen');wake.addEventListener('release',()=>{wake=null})}}catch(e){wake=null}}
+function wakeOff(){try{wake&&wake.release()}catch(e){}wake=null}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&S.timer.status==='running')wakeOn()});
+document.addEventListener('pointerdown',audio,{once:true});
+
+/* ---------- toasts & modals ---------- */
+function toast(msg,bad){const el=document.createElement('div');el.className='toast'+(bad?' bad':'');el.textContent=msg;$('toasts').appendChild(el);setTimeout(()=>el.remove(),2600)}
+function modal(html,bind){$('modal').innerHTML=html;$('modalBg').classList.add('on');bind&&bind($('modal'))}
+function closeModal(){$('modalBg').classList.remove('on');$('modal').innerHTML=''}
+$('modalBg').addEventListener('click',e=>{if(e.target===$('modalBg'))closeModal()});
+function confirmBox(title,text,okLabel,fn){
+  modal(`<h3>${title}</h3><p>${text}</p><div class="row"><button data-x>Cancel</button><button class="danger" data-ok>${okLabel}</button></div>`,m=>{
+    m.querySelector('[data-x]').onclick=closeModal;m.querySelector('[data-ok]').onclick=()=>{closeModal();fn()}});
+}
+
+/* ---------- mutations ---------- */
+function snap(){undoStack.push(JSON.stringify({readings:S.readings,timer:S.timer,alert:S.alert}));if(undoStack.length>30)undoStack.shift()}
+function commit(){save();render()}
+function addReading(v,t,b){
+  if(S.timer.status==='idle'){if(S.timer.start==null)S.timer.start=t;S.timer.status='running';wakeOn()}
+  S.readings.push({id:S.nextId++,t,v,b:b||null});
+}
+
+/* timer */
+$('btnStart').onclick=()=>{audio();const T=S.timer;
+  if(T.status==='idle'||T.status==='stopped'){snap();if(T.status==='stopped'){T.stoppedAt=null}
+    if(T.start==null||T.status==='idle'&&!S.readings.length&&!T.startManual)T.start=Date.now();T.status='running';wakeOn();toast('Timer running')}
+  commit()};
+$('btnPause').onclick=()=>{const T=S.timer;
+  if(T.status==='running'){T.pauses.push({from:Date.now(),to:null});T.status='paused';wakeOff()}
+  else if(T.status==='paused'){const p=T.pauses[T.pauses.length-1];if(p&&p.to==null)p.to=Date.now();T.status='running';wakeOn()}
+  commit()};
+$('btnStop').onclick=()=>{const T=S.timer;if(T.status!=='running'&&T.status!=='paused')return;
+  const p=T.pauses[T.pauses.length-1];if(p&&p.to==null)p.to=Date.now();T.status='stopped';T.stoppedAt=Date.now();wakeOff();commit();
+  setTimeout(()=>$('summary').scrollIntoView({behavior:'smooth'}),50)};
+$('btnReset').onclick=()=>confirmBox('Reset timer?','Clears start time, pauses and offset. Readings are kept (elapsed will count from the first reading until you set a start time).','Reset',()=>{snap();S.timer={...defaults().timer};S.alert=0;wakeOff();commit()});
+$('startNow').onclick=()=>{snap();S.timer.start=Date.now();S.timer.startManual=true;commit()};
+$('startTime').addEventListener('change',e=>{const v=e.target.value;if(!v)return;snap();const ref=S.timer.start!=null?S.timer.start:(S.readings[0]?S.readings[0].t:Date.now());S.timer.start=todayAt(v.length===5?v+':00':v,ref);S.timer.startManual=true;commit()});
+document.querySelectorAll('[data-off]').forEach(b=>b.onclick=()=>{S.timer.offset+=Number(b.dataset.off);commit()});
+$('offsetVal').onclick=()=>{S.timer.offset=0;commit()};
+
+/* logging */
+$('logForm').addEventListener('submit',e=>{e.preventDefault();audio();
+  let v=num($('vIn').value);const bIns=[...document.querySelectorAll('#blockIns input')];
+  let b=P().perBlock?bIns.map(i=>num(i.value)):null;if(b&&b.every(isNaN))b=null;
+  if(b&&isNaN(v)&&b.every(x=>!isNaN(x)))v=b.reduce((s,x)=>s+x,0);
+  if(isNaN(v)||v<=0){toast('Enter a voltage',true);$('vIn').focus();return}
+  if(b)b=b.map(x=>isNaN(x)?null:x);
+  snap();addReading(v,Date.now(),b);lastPrompt=Date.now();
+  $('vIn').value='';bIns.forEach(i=>i.value='');commit();toast(`Logged ${v.toFixed(2)} V`);$('vIn').focus()});
+$('btnUndo').onclick=()=>{const s=undoStack.pop();if(!s){toast('Nothing to undo');return}const o=JSON.parse(s);S.readings=o.readings;S.timer=o.timer;S.alert=o.alert;commit();toast('Undone')};
+
+function editReading(id){
+  const r=id!=null?S.readings.find(x=>x.id===id):null,isNew=!r;
+  const nb=P().blocks,st=startMs();
+  const bf=Array.from({length:nb},(_,i)=>`<div><label>Block ${i+1} V</label><input data-b="${i}" inputmode="decimal" value="${r&&r.b&&r.b[i]!=null?r.b[i]:''}"></div>`).join('');
+  modal(`<h3>${isNew?'Add past reading':'Edit reading #'+(rows().findIndex(x=>x.id===id)+1)}</h3>
+    <div class="form">
+      <div><label>Wall time</label><input id="mWall" placeholder="10:26:30" value="${r?fmtT(r.t):''}" inputmode="numeric"></div>
+      <div><label>Elapsed (m:ss)</label><input id="mEl" placeholder="0:00" value="${r?fmtE(elapsedOf(r.t)).replace('−','-'):''}" inputmode="numeric" ${st==null?'disabled':''}></div>
+      <div class="full"><label>V pack</label><input id="mV" inputmode="decimal" value="${r?r.v:''}"></div>
+      ${P().perBlock||(r&&r.b)?bf:''}
+    </div>
+    ${isNew?`<p style="margin-top:14px">…or paste several lines, “HH:MM:SS volts” each:</p><textarea id="mPaste" rows="5" placeholder="10:26:30 23.25&#10;10:27:30 23.12"></textarea>`:''}
+    <div class="row"><button data-x>Cancel</button><button class="pri" data-ok>${isNew?'Add':'Save'}</button></div>`,m=>{
+    const w=m.querySelector('#mWall'),el=m.querySelector('#mEl');
+    w.addEventListener('input',()=>{const t=parseWall(w.value);if(!isNaN(t)&&startMs()!=null)el.value=fmtE(elapsedOf(t)).replace('−','-')});
+    el.addEventListener('input',()=>{const e=parseElapsed(el.value);if(!isNaN(e)&&startMs()!=null)w.value=fmtT(wallFromElapsed(e))});
+    m.querySelector('[data-x]').onclick=closeModal;
+    m.querySelector('[data-ok]').onclick=()=>{
+      const pt=m.querySelector('#mPaste');
+      if(pt&&pt.value.trim()){
+        const lines=pt.value.trim().split(/\n+/);const add=[];
+        for(const ln of lines){const mm=ln.trim().match(/^(\d{1,2}:\d{2}(?::\d{2})?)[\s,;\t]+([\d.,]+)/);if(!mm){toast('Bad line: '+ln,true);return}
+          add.push([mm[1],num(mm[2])])}
+        snap();
+        if(S.timer.start==null){S.timer.start=todayAt(add[0][0].length===5?add[0][0]+':00':add[0][0]);S.timer.startManual=true}
+        for(const[t,v]of add)S.readings.push({id:S.nextId++,t:parseWall(t),v,b:null});
+        closeModal();commit();toast(`Added ${add.length} readings`);return}
+      const v=num(m.querySelector('#mV').value);let t=parseWall(w.value);
+      if(isNaN(t)&&el.value&&startMs()!=null){const e=parseElapsed(el.value);if(!isNaN(e))t=wallFromElapsed(e)}
+      if(isNaN(t)){toast('Enter a time (HH:MM:SS) or elapsed',true);return}
+      if(isNaN(v)||v<=0){toast('Enter a voltage',true);return}
+      const bIn=[...m.querySelectorAll('[data-b]')];let b=bIn.length?bIn.map(i=>{const x=num(i.value);return isNaN(x)?null:x}):(r?r.b:null);if(b&&b.every(x=>x==null))b=null;
+      snap();
+      if(isNew){if(S.timer.start==null){S.timer.start=t;S.timer.startManual=true}S.readings.push({id:S.nextId++,t,v,b})}
+      else{r.t=t;r.v=v;r.b=b}
+      closeModal();commit()};
+  });
+}
+$('btnPast').onclick=()=>editReading(null);
+
+/* per-block inputs */
+function buildBlockIns(){
+  const c=$('blockIns');c.hidden=!P().perBlock;
+  if(!P().perBlock)return;
+  if(c.children.length===P().blocks)return;
+  c.innerHTML=Array.from({length:P().blocks},(_,i)=>`<div><label>Block ${i+1}</label><input inputmode="decimal" placeholder="12.00"></div>`).join('');
+  c.querySelectorAll('input').forEach(i=>{i.addEventListener('input',updImb);i.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('logForm').requestSubmit()}})});
+}
+function imbalance(b){if(!b)return null;const v=b.filter(x=>x!=null);if(v.length<2)return null;return Math.max(...v)-Math.min(...v)}
+function updImb(){const el=$('imb');const b=[...document.querySelectorAll('#blockIns input')].map(i=>num(i.value));const d=imbalance(b.map(x=>isNaN(x)?null:x));
+  if(!P().perBlock||d==null){el.hidden=true;return}el.hidden=false;
+  const sum=b.reduce((s,x)=>s+(isNaN(x)?0:x),0);el.className='imb'+(d>0.3?' bad':'');el.textContent=`Σ ${sum.toFixed(2)} V · imbalance ${d.toFixed(2)} V${d>0.3?' — exceeds 0.3 V, weak block?':''}`}
+$('perBlock').onchange=e=>{P().perBlock=e.target.checked;commit()};
+$('remOn').onchange=e=>{P().remOn=e.target.checked;lastPrompt=Date.now();commit()};
+$('remSec').onchange=e=>{const v=num(e.target.value);if(v>=5)P().remSec=v;commit()};
+$('refOn').onchange=e=>{P().refOn=e.target.checked;commit()};
+
+/* params */
+const PF=[['pName','name','s'],['pNotes','notes','s'],['pTemp','temp','s'],['pCells','cells','i'],['pBlocks','blocks','i'],['pCap','cap','n'],['pCur','cur','n'],['pCutCell','cutCell','n'],['pFitN','fitN','i']];
+for(const[id,k,t]of PF)$(id).addEventListener('change',e=>{const v=e.target.value;
+  if(t==='s')P()[k]=v;else{const n=t==='i'?parseInt(v,10):num(v);if(!isNaN(n)&&n>0)P()[k]=n}
+  if(k==='blocks')$('blockIns').innerHTML='';commit()});
+$('pCutPack').addEventListener('change',e=>{const n=num(e.target.value);if(n>0)P().cutCell=n/nCells();commit()});
+$('pWarn').addEventListener('change',e=>{const n=num(e.target.value);P().warn=n>0?n:null;commit()});
+$('pExp').addEventListener('change',e=>{const n=num(e.target.value);P().exp=n>0?n:null;commit()});
+$('pChem').addEventListener('change',e=>{const c=CHEM[e.target.value];P().chem=e.target.value;P().cells=c.cells;P().cutCell=c.cutCell;P().exp=null;P().warn=null;commit();toast('Defaults applied for '+e.target.selectedOptions[0].text)});
+$('pDate').addEventListener('change',e=>{const v=e.target.value;if(!v||S.timer.start==null)return;const[y,m,d]=v.split('-').map(Number);const old=new Date(S.timer.start),nd=new Date(old);nd.setFullYear(y,m-1,d);const delta=nd.getTime()-old.getTime();snap();S.timer.start+=delta;S.readings.forEach(r=>r.t+=delta);S.timer.pauses.forEach(p=>{p.from+=delta;if(p.to!=null)p.to+=delta});commit()});
+
+/* ---------- render ---------- */
+function setVal(id,v){const el=$(id);if(document.activeElement!==el)el.value=v}
+function render(){
+  const rs=rows(),T=S.timer,p=P(),last=rs[rs.length-1];
+  document.title=(p.name?p.name+' · ':'')+'Discharge logger';
+  $('title').innerHTML=`Discharge logger <small>${esc(p.name||'')}</small>`;
+  // alerts
+  const lv=level(rs);
+  if(lv>S.alert){lv===2?ALARMS.cut():ALARMS.warn();if(lv===2)toast('CUTOFF REACHED — stop load',true)}
+  if(lv!==S.alert){S.alert=lv;save()}
+  const b=$('badge');
+  if(!rs.length&&T.status==='idle'){b.className='badge idle';b.textContent='Idle'}
+  else if(lv===2){b.className='badge bad';b.textContent='Cutoff — stop load'}
+  else if(lv===1){b.className='badge warn';b.textContent='Approaching cutoff'}
+  else{b.className='badge';b.textContent='Normal'}
+  $('alarmBanner').classList.toggle('on',lv===2&&T.status!=='stopped');
+  // timer
+  $('btnStart').textContent=T.status==='stopped'?'Restart':'Start';
+  $('btnStart').disabled=T.status==='running'||T.status==='paused';
+  $('btnPause').textContent=T.status==='paused'?'Resume':'Pause';
+  $('btnPause').disabled=!(T.status==='running'||T.status==='paused');
+  $('btnStop').disabled=!(T.status==='running'||T.status==='paused');
+  setVal('startTime',S.timer.start!=null?fmtT(S.timer.start):'');
+  $('offsetVal').textContent=(T.offset>=0?'+':'−')+Math.abs(T.offset)+'s';
+  tick();
+  // stats
+  const ft=fit(rs);
+  $('sLast').textContent=last?f(last.v)+'V':'—';
+  $('sLastSub').textContent=last?`${f(last.vb)} /blk · ${f(last.vc,3)} /cell`:' ';
+  $('sRate').textContent=ft?sg(ft.m,3):'—';
+  $('sRateSub').textContent=ft?`slope last ${ft.n}`:'need 2+ readings';
+  const cp=cutPack();
+  const mf=chemFit(rs);
+  if(mf&&last&&last.v>cp){$('sEta').textContent=fmtDur(mf.tCut-Math.max(curElapsed(),last.e));$('sEtaSub').textContent=`cutoff at ~${fmtDur(mf.tCut)} · fit`}
+  else if(last&&last.v<=cp){$('sEta').textContent='0s';$('sEtaSub').textContent='reached'}
+  else{$('sEta').textContent='—';$('sEtaSub').textContent='needs 3+ readings'}
+  renderHealth(mf);
+  const ah=P().cur*Math.max(0,curElapsed())/3600;
+  $('sAh').textContent=f(ah,2);$('sAhSub').textContent=`of ${p.cap} Ah rated · ${f(ah/p.cap*100,0)}%`;
+  // reference-based eta
+  // table
+  $('count').textContent=rs.length?`${rs.length} reading${rs.length>1?'s':''}`:'';
+  const W=warnPack();
+  $('tbody').innerHTML=rs.length?[...rs].reverse().map(r=>{const im=imbalance(r.b);
+    return `<tr class="${r.v<=cp?'below':r.v<=W?'nearw':''}"><td>${r.i}</td><td>${fmtT(r.t)}</td><td>${fmtE(r.e)}</td><td><b>${f(r.v)}</b></td><td>${f(r.vb)}</td><td>${f(r.vc,3)}</td><td class="${r.dv<0?'neg':r.dv>0?'pos':''}">${sg(r.dv)}</td><td class="${r.rate<0?'neg':r.rate>0?'pos':''}">${sg(r.rate)}</td><td>${f(r.ah,2)}</td><td>${r.b?r.b.map(x=>x==null?'—':f(x)).join(' / ')+(im!=null?` <span class="${im>0.3?'neg':'muted'}">Δ${f(im)}</span>`:''):'<span class="muted">—</span>'}</td><td><div class="act"><button data-e="${r.id}">Edit</button><button data-d="${r.id}" class="danger">✕</button></div></td></tr>`}).join('')
+    :`<tr><td colspan="11" class="empty">No readings yet. Type a voltage and hit Log — the timer starts on the first one.</td></tr>`;
+  // params
+  setVal('pName',p.name);setVal('pNotes',p.notes);setVal('pChem',p.chem);setVal('pTemp',p.temp);setVal('pCells',p.cells);setVal('pBlocks',p.blocks);
+  setVal('pCap',p.cap);setVal('pCur',p.cur);setVal('pCutCell',+p.cutCell.toFixed(4));setVal('pCutPack',+cp.toFixed(2));
+  setVal('pWarn',p.warn!=null?p.warn:'');$('pWarn').placeholder=f(warnPack());$('warnAuto').textContent=p.warn==null?'(auto)':'';
+  setVal('pExp',p.exp!=null?p.exp:'');$('pExp').placeholder=autoExp()<100?f(autoExp(),1):f(autoExp(),0);$('expAuto').textContent=p.exp==null?'(auto)':'';
+  setVal('pFitN',p.fitN);
+  if(S.timer.start!=null){const d=new Date(S.timer.start);setVal('pDate',`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`)}
+  $('cNom').textContent=`${nCells()} cells · ${f(nomPack(),1)} V nominal`;
+  $('cC').textContent=fC();
+  $('paramsSum').textContent=`${f(nomPack(),0)}V ${p.cap}Ah @ ${p.cur}A · cut ${f(cp)}V · exp ${fmtDur(expMin()*60)}`;
+  $('cExp').textContent='≈ '+fmtDur(expMin()*60);
+  $('perBlock').checked=p.perBlock;$('remOn').checked=p.remOn;setVal('remSec',p.remSec);$('refOn').checked=p.refOn;
+  buildBlockIns();updImb();
+  renderSummary(rs);
+  draw(rs,mf);
+}
+function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+$('tbody').addEventListener('click',e=>{const ed=e.target.closest('[data-e]'),de=e.target.closest('[data-d]');
+  if(ed)editReading(Number(ed.dataset.e));
+  if(de){const id=Number(de.dataset.d);snap();S.readings=S.readings.filter(r=>r.id!==id);commit();toast('Deleted — Undo to restore')}});
+
+function curElapsed(){const T=S.timer,rs=S.readings;
+  if(T.status==='running'||T.status==='paused')return elapsedOf(Date.now());
+  if(T.status==='stopped')return elapsedOf(T.stoppedAt);
+  if(rs.length)return Math.max(...rs.map(r=>elapsedOf(r.t)));return 0}
+function tick(){const T=S.timer,c=$('clock');
+  c.textContent=fmtClock(curElapsed());
+  c.className='clock'+(T.status==='paused'?' paused':T.status==='running'?'':' idle');
+  const st=startMs();
+  $('clocksub').textContent=T.status==='running'?`Running since ${fmtT(st)}`:T.status==='paused'?'Paused':T.status==='stopped'?`Stopped at ${fmtT(T.stoppedAt)}`:(S.readings.length?'Not running — showing last reading':'Not started');
+  if(T.status==='running'&&S.readings.length){const rs=rows(),mf=chemFit(rs),l=rs[rs.length-1];if(mf&&l.v>cutPack())$('sEta').textContent=fmtDur(mf.tCut-Math.max(curElapsed(),l.e))}
+  const ah=P().cur*Math.max(0,curElapsed())/3600;$('sAh').textContent=f(ah,2);
+}
+let lastPrompt=Date.now();
+setInterval(()=>{tick();
+  if(S.timer.status==='running'&&P().remOn){const lastT=Math.max(lastPrompt,...S.readings.map(r=>r.t));if(Date.now()-lastT>=P().remSec*1000){lastPrompt=Date.now();ALARMS.remind();toast('Next reading')}}
+},500);
+
+/* ---------- health estimate panel ---------- */
+const pc=x=>Math.round(x*100)+'%';
+function renderHealth(mf){
+  const p=P();$('autoS0').checked=p.autoS0;$('s0Row').hidden=p.autoS0;setVal('s0',p.s0);$('s0Val').textContent=p.s0+'%';
+  const cf=$('hConf');
+  if(!mf){$('hText').textContent='Needs 3+ readings';cf.className='conf';cf.textContent='—';drawHealth(null);return}
+  $('hText').innerHTML=`~${pc(mf.h)} health <span class="muted" style="font-weight:400">(${pc(mf.lo)}–${pc(mf.hi)})</span> · ${mf.fixed?'start set to':'started ~'}${pc(mf.s0)} charged`;
+  cf.className='conf '+mf.conf;cf.textContent=mf.conf+' confidence';
+  drawHealth(mf);
+}
+function drawHealth(mf){
+  const c=$('hchart'),dpr=window.devicePixelRatio||1,w=c.clientWidth,h=c.clientHeight;if(!w)return;
+  c.width=w*dpr;c.height=h*dpr;const g=c.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,w,h);
+  const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const L=8,R=8,T=6,B=18,X=x=>L+(w-L-R)*x/1.3,base=h-B;
+  g.font='10px system-ui';g.fillStyle=css('--muted');g.textAlign='center';g.textBaseline='top';g.strokeStyle='#1f2a38';
+  for(let x=0;x<=1.3001;x+=0.2){g.beginPath();g.moveTo(X(x),T);g.lineTo(X(x),base);g.stroke();g.fillText(Math.round(x*100)+'%',X(x),base+4)}
+  [[0.3,css('--bad')],[0.7,css('--warn')]].forEach(([x,col])=>{g.save();g.strokeStyle=col;g.globalAlpha=.5;g.setLineDash([3,3]);g.beginPath();g.moveTo(X(x),T);g.lineTo(X(x),base);g.stroke();g.restore()});
+  g.strokeStyle=css('--line');g.beginPath();g.moveTo(L,base);g.lineTo(w-R,base);g.stroke();
+  if(!mf)return;
+  const mx=Math.max(...mf.pd),Y=v=>base-(base-T)*v/mx,ac=css('--accent2');
+  g.save();g.fillStyle=ac;g.globalAlpha=.15;g.fillRect(X(mf.lo),T,X(mf.hi)-X(mf.lo),base-T);g.restore();
+  g.beginPath();g.moveTo(X(HGRID[0]),base);mf.pd.forEach((v,i)=>g.lineTo(X(HGRID[i]),Y(v)));g.lineTo(X(HGRID[HGRID.length-1]),base);g.closePath();
+  g.save();g.globalAlpha=.35;g.fillStyle=ac;g.fill();g.restore();g.strokeStyle=ac;g.lineWidth=1.5;g.stroke();
+  g.strokeStyle=css('--text');g.lineWidth=1.5;g.beginPath();g.moveTo(X(mf.h),T);g.lineTo(X(mf.h),base);g.stroke();
+}
+$('autoS0').onchange=e=>{P().autoS0=e.target.checked;commit()};
+$('s0').addEventListener('input',e=>{P().s0=+e.target.value;$('s0Val').textContent=P().s0+'%';clearTimeout(window._s0t);window._s0t=setTimeout(commit,60)});
+
+/* ---------- summary ---------- */
+function analysis(rs){
+  const cross=cutoffCross(rs);const T=S.timer;
+  const done=cross!=null||T.status==='stopped';if(!done||!rs.length)return null;
+  const runtime=cross!=null?cross:rs[rs.length-1].e;
+  const pct=runtime/60/expMin()*100;
+  const verdict=pct>=70?['Good','good']:pct>=30?['Worn','worn']:['Replace','replace'];
+  return{runtime,ah:P().cur*runtime/3600,pct,verdict,reached:cross!=null};
+}
+function renderSummary(rs){
+  const a=analysis(rs),el=$('summary');if(!a){el.hidden=true;return}
+  el.hidden=false;
+  el.innerHTML=`<h2>Result ${a.reached?'':'· stopped before cutoff'}</h2>
+  <div class="verdict ${a.verdict[1]}">${a.verdict[0]}${a.reached?'':' (lower bound)'}</div>
+  <div class="bar"><div style="width:${Math.min(100,a.pct).toFixed(0)}%;background:var(--${a.verdict[1]==='good'?'good':a.verdict[1]==='worn'?'warn':'bad'})"></div></div>
+  <div class="stats">
+    <div class="stat"><div class="k">Runtime</div><div class="v">${fmtDur(a.runtime)}</div><div class="s">${a.reached?'to '+f(cutPack())+' V (interp.)':'to last reading'}</div></div>
+    <div class="stat"><div class="k">Delivered</div><div class="v">${f(a.ah,2)}Ah</div><div class="s">${f(a.ah/P().cap*100,0)}% of rated @20h</div></div>
+    <div class="stat"><div class="k">vs expected</div><div class="v">${f(a.pct,0)}%</div><div class="s">of ${fmtDur(expMin()*60)}</div></div>
+    <div class="stat"><div class="k">Load</div><div class="v">${P().cur}A</div><div class="s">${fC()}</div></div>
+  </div>
+  ${(()=>{const mf=chemFit(rs);return mf?`<div class="caveat" style="font-size:14px;color:var(--text)">Chemistry fit: ~${pc(mf.h)} health (${pc(mf.lo)}–${pc(mf.hi)}, ${mf.conf} confidence), ${mf.fixed?'start set to':'started ~'}${pc(mf.s0)} charged.</div>`:''})()}
+  <div class="caveat">Runtime verdict: ≥70% Good · 30–70% Worn · &lt;30% Replace, valid only if fully charged at start — the chemistry fit doesn't need that.</div>`;
+}
+
+/* ---------- chart ---------- */
+const cv=$('chart');
+const TSTEPS=[1,2,5,10,15,30,60,120,300,600,900,1800,3600,7200,10800,21600,43200,86400,172800,604800,1209600,2592000];
+function tickLabel(t,step){const u=step<60?[1,'s']:step<3600?[60,'m']:step<86400?[3600,'h']:[86400,'d'];const v=t/u[0];return(Number.isInteger(v)?v:+v.toFixed(1))+u[1]}
+function draw(rs,mf){
+  const dpr=window.devicePixelRatio||1,w=cv.clientWidth,h=cv.clientHeight;if(!w)return;
+  cv.width=w*dpr;cv.height=h*dpr;const g=cv.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,w,h);
+  const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const cp=cutPack(),wp=warnPack(),showRef=P().refOn;
+  const L=42,R=12,Tp=10,B=26,pw=w-L-R;
+  // x span in seconds
+  const lastE=rs.length?rs[rs.length-1].e:0;
+  let span=Math.max(60,expMin()*60*1.05,lastE*1.1,curElapsed()*1.05);
+  if(showRef)span=Math.max(span,curveCut(1)*1.08);
+  if(mf&&isFinite(mf.tCut))span=Math.max(span,Math.min(mf.tCut*1.08,expMin()*60*1.6));
+  const maxTicks=Math.max(2,Math.floor(pw/58));
+  const step=TSTEPS.find(st=>span/st<=maxTicks)||Math.ceil(span/maxTicks/2592000)*2592000;
+  const xMax=Math.ceil(span/step)*step;
+  // y range
+  let vs=rs.map(r=>r.v).concat([cp-0.4,wp]);if(showRef)vs.push(curveV(0,1));
+  let yMin=Math.floor(Math.min(...vs)*2)/2,yMax=Math.ceil((Math.max(...vs)+0.1)*2)/2;if(yMax-yMin<1)yMax=yMin+1;
+  const X=t=>L+pw*t/xMax,Y=v=>Tp+(h-Tp-B)*(1-(v-yMin)/(yMax-yMin));
+  g.font='11px system-ui';g.fillStyle=css('--muted');g.strokeStyle='#1f2a38';g.lineWidth=1;
+  const yr=yMax-yMin,ys=yr>8?2:yr>4?1:0.5;
+  g.textAlign='right';g.textBaseline='middle';
+  for(let v=Math.ceil(yMin/ys)*ys;v<=yMax+1e-9;v+=ys){g.beginPath();g.moveTo(L,Y(v));g.lineTo(w-R,Y(v));g.stroke();g.fillText(v.toFixed(ys<1?1:0),L-6,Y(v))}
+  g.textAlign='center';g.textBaseline='top';
+  for(let t=0;t<=xMax+1e-6;t+=step){g.beginPath();g.moveTo(X(t),Tp);g.lineTo(X(t),h-B);g.stroke();g.fillText(tickLabel(t,step),X(t),h-B+6)}
+  const hline=(v,col,lab)=>{g.save();g.strokeStyle=col;g.setLineDash([6,5]);g.lineWidth=1.5;g.beginPath();g.moveTo(L,Y(v));g.lineTo(w-R,Y(v));g.stroke();g.restore();g.fillStyle=col;g.textAlign='right';g.textBaseline='bottom';g.fillText(lab+' '+v.toFixed(2),w-R-2,Y(v)-2)};
+  hline(wp,css('--warn'),'warn');hline(cp,css('--bad'),'cutoff');
+  if(showRef){
+    g.save();g.beginPath();g.rect(L,Tp,pw,h-Tp-B);g.clip();
+    const labels=[];
+    HEALTH.forEach((hh,k)=>{const end=hh*T100(),tc=curveCut(hh);g.strokeStyle=css('--ref');g.globalAlpha=1-k*0.14;g.setLineDash(hh===1?[]:[4,4]);g.lineWidth=hh===1?2:1.4;g.beginPath();
+      const N=160;for(let i=0;i<=N;i++){const t=Math.min(end,xMax)*i/N,v=curveV(t,hh);const x=X(t),y=Y(Math.max(v,yMin-1));i?g.lineTo(x,y):g.moveTo(x,y);if(v<yMin)break}
+      g.stroke();if(tc<=xMax)labels.push([X(tc),Y(cp),Math.round(hh*100)+'%',g.globalAlpha])});
+    g.restore();g.font='10px system-ui';g.textBaseline='top';g.textAlign='center';let lastX=-1e9;
+    labels.sort((a,b)=>a[0]-b[0]).forEach(([x,y,t,al])=>{if(x-lastX<26)return;lastX=x;g.globalAlpha=al;g.fillStyle=css('--ref');g.fillText(t,Math.min(w-R-10,Math.max(L+10,x)),y+3)});
+    g.globalAlpha=1;g.font='11px system-ui'}
+  if(mf){g.save();g.beginPath();g.rect(L,Tp,pw,h-Tp-B);g.clip();g.strokeStyle=css('--accent2');g.setLineDash([3,4]);g.lineWidth=2;g.beginPath();
+    const end=Math.min(xMax,mf.s0*mf.h*T100()),Nn=200;for(let i=0;i<=Nn;i++){const t=end*i/Nn,v=fitV(mf,t);const x=X(t),y=Y(Math.max(v,yMin-1));i?g.lineTo(x,y):g.moveTo(x,y);if(v<yMin)break}
+    g.stroke();g.restore()}
+  if(rs.length){g.strokeStyle=css('--accent');g.lineWidth=2.5;g.lineJoin='round';g.beginPath();rs.forEach((r,i)=>{const x=X(r.e),y=Y(r.v);i?g.lineTo(x,y):g.moveTo(x,y)});g.stroke();
+    rs.forEach(r=>{g.fillStyle=r.v<=cp?css('--bad'):r.v<=wp?css('--warn'):css('--accent');g.beginPath();g.arc(X(r.e),Y(r.v),3.5,0,7);g.fill()})}
+  const ne=curElapsed();if(S.timer.status==='running'&&ne>=0&&ne<=xMax){g.strokeStyle='rgba(255,255,255,.25)';g.beginPath();g.moveTo(X(ne),Tp);g.lineTo(X(ne),h-B);g.stroke()}
+}
+let rz;window.addEventListener('resize',()=>{clearTimeout(rz);rz=setTimeout(render,120)});
+
+/* ---------- data ---------- */
+function download(name,text,type){try{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},500)}catch(e){toast('Download failed',true)}}
+const stamp=()=>{const d=new Date(startMs()||Date.now());return d.toISOString().slice(0,16).replace(/[:T]/g,'')};
+$('btnCsv').onclick=()=>{const rs=rows();const nb=P().blocks;
+  const head=['n','wall_iso','wall','elapsed_s','elapsed','v_pack','v_block','v_cell','dv','dv_per_min','ah',...Array.from({length:nb},(_,i)=>'block'+(i+1))];
+  const lines=[head.join(',')].concat(rs.map(r=>[r.i,new Date(r.t).toISOString(),fmtT(r.t),r.e.toFixed(1),fmtE(r.e).replace('−','-'),r.v,r.vb.toFixed(3),r.vc.toFixed(4),r.dv==null?'':r.dv.toFixed(3),r.rate==null?'':r.rate.toFixed(4),r.ah.toFixed(3),...Array.from({length:nb},(_,i)=>r.b&&r.b[i]!=null?r.b[i]:'')].join(',')));
+  download(`discharge-${stamp()}.csv`,lines.join('\n'),'text/csv');toast('CSV exported')};
+$('btnJson').onclick=()=>{download(`discharge-${stamp()}.json`,JSON.stringify({app:'battery-discharge-logger',v:1,exported:new Date().toISOString(),...S},null,2),'application/json');toast('JSON exported')};
+$('btnImport').onclick=()=>$('fileIn').click();
+$('fileIn').onchange=e=>{const file=e.target.files[0];if(!file)return;const rd=new FileReader();rd.onload=()=>{try{const o=JSON.parse(rd.result);if(!o.params||!o.timer||!Array.isArray(o.readings))throw 0;archiveCurrent();S=merge(o);delete S.app;delete S.v;delete S.exported;delete S.archive;if(ARCH.some(r=>r.id===S.id))S.id=uid();undoStack=[];$('blockIns').innerHTML='';commit();toast('Imported '+S.readings.length+' readings')}catch(err){toast('Not a valid export file',true)}};rd.readAsText(file);e.target.value=''};
+function summaryText(){const rs=rows(),p=P(),a=analysis(rs);
+  let s=`${p.name||'Battery discharge test'}\n${p.notes?p.notes+'\n':''}${f(nomPack(),0)} V ${p.chem.toUpperCase()} (${p.blocks}×${p.cells} cells), ${p.cap} Ah @20h, load ${p.cur} A (${fC()})\nCutoff ${f(cutPack())} V (${f(p.cutCell,3)} V/cell), expected ~${fmtDur(expMin()*60)}${p.temp?`, ambient ${p.temp} °C`:''}\nStart ${startMs()?new Date(startMs()).toLocaleString():'—'}\n\n`;
+  s+=rs.map(r=>`${fmtT(r.t)}  ${fmtE(r.e).padStart(6)}  ${f(r.v)} V  ${f(r.vc,3)} V/cell  ${sg(r.rate)} V/min${r.b?'  ['+r.b.map(x=>x==null?'—':f(x)).join('/')+']':''}`).join('\n');
+  if(a)s+=`\n\nResult: ${a.verdict[0]}${a.reached?'':' (stopped before cutoff, lower bound)'} — runtime ${fmtDur(a.runtime)}, ${f(a.ah,2)} Ah, ${f(a.pct,0)}% of expected.\n(Only valid if fully charged before the test.)`;
+  const mf=chemFit(rs);
+  if(mf)s+=`\n\nChemistry fit: ~${pc(mf.h)} health (${pc(mf.lo)}–${pc(mf.hi)}, ${mf.conf} confidence), ${mf.fixed?'start set to':'started ~'}${pc(mf.s0)} charged${a?'':`; cutoff predicted at ~${fmtDur(mf.tCut)} elapsed`}.`;
+  return s}
+$('btnCopy').onclick=async()=>{const t=summaryText();try{await navigator.clipboard.writeText(t);toast('Copied')}catch(e){
+  modal(`<h3>Copy summary</h3><textarea rows="12" style="font:12px var(--mono)" readonly>${esc(t)}</textarea><div class="row"><button data-x>Close</button></div>`,m=>{const ta=m.querySelector('textarea');ta.focus();ta.select();m.querySelector('[data-x]').onclick=closeModal})}};
+function isEmptyRun(r){return !r.readings.length&&!r.params.name&&!r.params.notes}
+function archiveCurrent(){if(!isEmptyRun(S))ARCH.unshift(JSON.parse(JSON.stringify(S)))}
+$('btnNew').onclick=()=>confirmBox('Start a new test?','The current run is archived (nothing is deleted). Battery parameters carry over; name and notes start blank.','Archive & start new',()=>{
+  archiveCurrent();const n=defaults();Object.assign(n.params,S.params,{name:'',notes:''});S=n;undoStack=[];wakeOff();commit();toast('Archived · new test ready');$('vIn').focus()});
+
+/* ---------- hidden: runs archive (hold the header title) & factory reset (hold "Runs" 3 s) ---------- */
+function longPress(el,ms,fn,cls){let t=null;const clear=()=>{clearTimeout(t);t=null;cls&&el.classList.remove(cls)};
+  el.addEventListener('pointerdown',e=>{clear();cls&&el.classList.add(cls);t=setTimeout(()=>{clear();vib(40);fn()},ms)});
+  ['pointerup','pointerleave','pointercancel'].forEach(ev=>el.addEventListener(ev,clear));el.addEventListener('contextmenu',e=>e.preventDefault())}
+function runInfo(r){const keep=S;try{S=r;const rs=rows(),a=analysis(rs),l=rs[rs.length-1];
+    return{n:rs.length,when:new Date(startMs()||r.created).toLocaleString([], {dateStyle:'medium',timeStyle:'short'}),last:l?f(l.v)+' V':'—',
+      res:a?`${a.verdict[0]}${a.reached?'':'?'} · ${fmtDur(a.runtime)}`:(l?fmtDur(l.e)+' logged':'empty'),spec:`${f(nomPack(),0)}V ${r.params.cap}Ah @ ${r.params.cur}A`}}
+  catch(e){return{n:r.readings.length,when:'?',last:'?',res:'unreadable',spec:''}}finally{S=keep}}
+function runsModal(){
+  const ci=runInfo(S);
+  const list=ARCH.length?ARCH.map((r,i)=>{const x=runInfo(r);return`<div class="run"><b>${esc(r.params.name||'Untitled')}</b>
+    <div class="muted">${esc(x.when)} · ${x.spec} · ${x.n} readings · last ${x.last} · ${esc(x.res)}</div>
+    <div class="row"><button data-restore="${i}">Restore</button><button class="danger" data-del="${i}">Delete…</button></div></div>`}).join(''):'<p>No archived runs.</p>';
+  modal(`<h3 id="runsTitle" class="noselect">Runs</h3>
+    <p style="margin-bottom:8px">Current: <b style="color:var(--text)">${esc(S.params.name||'Untitled')}</b> · ${ci.n} readings</p>
+    <div class="muted" style="font-size:12px;text-transform:uppercase;letter-spacing:1px;margin:14px 0 8px">Archived (${ARCH.length})</div>${list}
+    <div class="row"><button data-demo>Add demo run to archive</button><button data-x>Close</button></div>`,m=>{
+    m.querySelector('[data-x]').onclick=closeModal;
+    m.querySelector('[data-demo]').onclick=()=>{ARCH.unshift(demoRun());save();runsModal();toast('Demo run added to archive')};
+    m.querySelectorAll('[data-restore]').forEach(b=>b.onclick=()=>{const i=+b.dataset.restore;const r=ARCH.splice(i,1)[0];archiveCurrent();S=r;undoStack=[];wakeOff();
+      if(S.timer.status==='running')wakeOn();$('blockIns').innerHTML='';closeModal();commit();toast('Restored: '+(r.params.name||'Untitled'))});
+    m.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{if(b.dataset.armed){ARCH.splice(+b.dataset.del,1);save();runsModal();toast('Deleted permanently');return}
+      b.dataset.armed=1;b.textContent='Tap again to delete forever';setTimeout(()=>{if(b.isConnected){delete b.dataset.armed;b.textContent='Delete…'}},4000)});
+    longPress(m.querySelector('#runsTitle'),3000,()=>factoryReset(),'pressing');
+  });
+}
+longPress($('title'),700,runsModal);
+$('btnRuns').onclick=runsModal;
+
+/* factory reset — plain DOM, independent of app state, so it works even when the app is broken */
+function rawDump(){const o={};try{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k.startsWith('bdl.'))o[k]=localStorage.getItem(k)}}catch(e){}return JSON.stringify(o,null,1)}
+function factoryReset(reason){
+  const bg=document.createElement('div');bg.className='modal-bg on';bg.style.zIndex=99;
+  bg.innerHTML=`<div class="modal"><h3 style="color:var(--bad)">Factory reset</h3>${reason?`<p>${reason}</p>`:''}
+    <p>Wipes everything this app stored on this device — current run <b>and all archived runs</b> — and starts over with the demo run. Download a backup first if in doubt.</p>
+    <div class="row"><button data-bk>Download raw backup</button></div>
+    <div class="row"><button data-x>Cancel</button><button class="danger" data-go>Wipe everything</button></div></div>`;
+  document.body.appendChild(bg);
+  bg.querySelector('[data-bk]').onclick=()=>{try{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([rawDump()],{type:'application/json'}));a.download='discharge-logger-raw-backup.json';document.body.appendChild(a);a.click()}catch(e){}};
+  bg.querySelector('[data-x]').onclick=()=>{bg.remove();if(location.hash==='#reset')history.replaceState(null,'',location.pathname+location.search)};
+  bg.querySelector('[data-go]').onclick=()=>{try{Object.keys(localStorage).filter(k=>k.startsWith('bdl.')).forEach(k=>localStorage.removeItem(k))}catch(e){}
+    location.replace(location.pathname+location.search)};
+}
+
+try{load();if(S.timer.status==='running')wakeOn();render()}
+catch(e){console.error(e);factoryReset('The app failed to start from its saved data ('+esc(String(e&&e.message||e))+'). You can rescue the raw data first, then wipe.')}
+if(location.hash==='#reset')factoryReset();
+</script>
+</body>
+</html>

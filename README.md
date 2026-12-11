@@ -13,3 +13,4 @@
 - [liver-sim](./liver-sim) : liver stress sim to get a feel for how bad terbinafine is. (tl;dr: tolerably bad if you're genetically predisposed, otherwise mild).
 
 - [claude-remote-control-keepalive](./claude-remote-control-keepalive) : Keep Claude Code Remote Control switched on for chosen sessions, re-enabled from cron every 5 min. `./claude-remote-control-keepalive.sh enable my-session`
+- [battery-discharge-logger](./battery-discharge-logger) : Phone-friendly constant-current discharge test logger for lead-acid/LiFePO4 packs: timer, quick voltage logging, live chart vs a healthy 1C reference, cutoff ETA and a Good/Worn/Replace verdict. [Open it](https://vsharapov.github.io/vibe-collection/battery-discharge-logger/).
