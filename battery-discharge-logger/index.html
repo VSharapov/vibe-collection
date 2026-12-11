@@ -178,11 +178,11 @@ footer{color:var(--muted);font-size:12px;text-align:center;padding:10px}
   </section>
 
   <section class="card">
-    <h2>Voltage vs elapsed<span class="sp"></span><label class="muted" style="text-transform:none;letter-spacing:0;display:flex;gap:6px;align-items:center;font-weight:400"><input type="checkbox" id="refOn" style="width:18px;height:18px;min-height:0;accent-color:var(--accent)"> reference</label></h2>
+    <h2>Voltage vs elapsed<span class="sp"></span><label class="muted" style="text-transform:none;letter-spacing:0;display:flex;gap:6px;align-items:center;font-weight:400"><input type="checkbox" id="refOn" style="width:18px;height:18px;min-height:0;accent-color:var(--accent)"> health curves</label></h2>
     <canvas id="chart"></canvas>
     <div class="legend">
       <span><i style="background:var(--accent)"></i>measured</span>
-      <span><i style="background:var(--ref)"></i>approx. reference (healthy 1C)</span>
+      <span><i style="background:var(--ref)"></i>approx. model: 100/80/60/40/20% health at this C-rate</span>
       <span><i style="background:var(--accent2)"></i>fit</span>
       <span><i style="background:var(--warn)"></i>warning</span>
       <span><i style="background:var(--bad)"></i>cutoff</span>
@@ -215,7 +215,7 @@ footer{color:var(--muted);font-size:12px;text-align:center;padding:10px}
     <div><label>Cutoff V/cell</label><input id="pCutCell" inputmode="decimal"></div>
     <div><label>Cutoff V pack</label><input id="pCutPack" inputmode="decimal"></div>
     <div><label>Warning V pack <span id="warnAuto" class="muted"></span></label><input id="pWarn" inputmode="decimal" placeholder="auto"></div>
-    <div><label>Expected runtime min <span id="expAuto" class="muted"></span></label><input id="pExp" inputmode="decimal" placeholder="auto"></div>
+    <div><label>Expected runtime min <span id="expAuto" class="muted"></span></label><input id="pExp" inputmode="decimal" placeholder="auto"><div class="calc" id="cExp"></div></div>
     <div><label>Fit last N readings</label><input id="pFitN" inputmode="numeric"></div>
     <div><label>Start date</label><input id="pDate" type="date"></div>
   </div>
@@ -242,12 +242,15 @@ footer{color:var(--muted);font-size:12px;text-align:center;padding:10px}
 "use strict";
 const $=id=>document.getElementById(id);
 const KEY='bdl.v1';
-const REF=[[0,11.70],[1,11.60],[5,11.50],[10,11.40],[15,11.30],[20,11.15],[25,10.95],[30,10.60],[33,10.20],[35,9.80]];
+/* Per-chemistry: Peukert k, minutes to cutoff at 1C (anchor), max deliverable fraction of rated Ah (low-rate cap),
+   and a per-cell voltage model: V = OCV(SoC) + surface charge − polarisation(C) − knee(SoC,C) − collapse(SoC).
+   AGM params fitted so a healthy pack at 1C reproduces the classic 1C table (11.70 → 10.20 V/block over 0–33 min). */
 const CHEM={
-  agm:{cells:6,cutCell:1.67,k:1.15,anchor:35},
-  flooded:{cells:6,cutCell:1.75,k:1.25,anchor:30},
-  lfp:{cells:4,cutCell:2.50,k:1.03,anchor:57}
+  agm:{cells:6,cutCell:1.67,k:1.15,anchor:35,capMax:1.05,m:{e0:1.98,e1:0.15,top:0,topw:1,a:0.0458,c0:0.02,K:0.167,w:0.134,surf:0.13,cs:0.01,col:0.4,colw:0.01}},
+  flooded:{cells:6,cutCell:1.75,k:1.25,anchor:30,capMax:1.05,m:{e0:1.97,e1:0.15,top:0,topw:1,a:0.052,c0:0.02,K:0.18,w:0.13,surf:0.12,cs:0.01,col:0.4,colw:0.01}},
+  lfp:{cells:4,cutCell:2.50,k:1.03,anchor:57,capMax:1.0,m:{e0:3.20,e1:0.10,top:0.10,topw:0.04,a:0.03,c0:0.05,K:0.25,w:0.05,surf:0.08,cs:0.01,col:0.9,colw:0.012}}
 };
+const HEALTH=[1,0.8,0.6,0.4,0.2];
 const SEED=[['10:26:30',23.25],['10:27:30',23.12],['10:28:30',23.06],['10:29:30',23.03],['10:30:30',22.98]];
 
 function defaults(){
@@ -278,14 +281,26 @@ const cutPack=()=>P().cutCell*nCells();
 const warnPack=()=>P().warn!=null?P().warn:cutPack()+0.5;
 const nomPack=()=>({agm:2,flooded:2,lfp:3.2}[P().chem])*nCells();
 const cRate=()=>P().cur/P().cap;
-function autoExp(){const c=CHEM[P().chem]||CHEM.agm;const r=P().cap/P().cur;return c.anchor*Math.pow(r,c.k)}
+const fC=()=>{const c=cRate();return(c>=0.1?c.toFixed(2):+c.toPrecision(2))+' C'};
+const chem=()=>CHEM[P().chem]||CHEM.agm;
+function autoExp(){const c=chem(),p=P();const ah=Math.min(c.capMax*p.cap,p.cap*c.anchor/60*Math.pow(p.cap/p.cur,c.k-1));return ah/p.cur*60}
 const expMin=()=>P().exp!=null?P().exp:autoExp();
 function startMs(){return S.timer.start!=null?S.timer.start:(S.readings[0]?S.readings[0].t:null)}
 function pausedBefore(t){let s=0;for(const p of S.timer.pauses){const to=p.to==null?Date.now():p.to;if(p.from<t)s+=Math.max(0,Math.min(to,t)-p.from)}return s}
 function elapsedOf(t){const st=startMs();if(st==null)return 0;return (t-st-pausedBefore(t))/1000+S.timer.offset}
 function wallFromElapsed(e){let t=startMs()+(e-S.timer.offset)*1000;for(const p of [...S.timer.pauses].sort((a,b)=>a.from-b.from)){if(p.from<t)t+=(p.to==null?Date.now():p.to)-p.from}return Math.round(t)}
-function refPack(min){const b=P().blocks*P().cells/6;if(min<=0)return REF[0][1]*b;for(let i=1;i<REF.length;i++)if(min<=REF[i][0]){const[a,va]=REF[i-1],[c,vc]=REF[i];return(va+(vc-va)*(min-a)/(c-a))*b}return null}
-function refTimeAt(vPack){const b=P().blocks*P().cells/6,v=vPack/b;if(v>=REF[0][1])return 0;for(let i=1;i<REF.length;i++)if(v>=REF[i][1]){const[a,va]=REF[i-1],[c,vc]=REF[i];return a+(c-a)*(va-v)/(va-vc)}return null}
+/* generated reference curves */
+function vCell(s,C,h){const m=chem().m;s=Math.min(1,Math.max(0,s));
+  const drop=m.a*Math.log(1+C/m.c0)*(1+0.3*(1-h));               // polarisation + IR, grows with C-rate (worse when worn)
+  const knee=m.K*Math.min(1.6,0.35+0.65*Math.sqrt(C))*Math.exp(-s/m.w); // end-of-discharge knee, sharper at high C
+  const surf=m.surf*Math.exp(-(1-s)/0.15)/(1+C/m.cs);             // surface charge, only visible at very low C
+  const top=m.top*Math.exp(-(1-s)/m.topw);
+  return m.e0+m.e1*s+top+surf-drop-knee-m.col*Math.exp(-s/m.colw)}
+const T100=()=>expMin()*60;                                        // seconds to empty, healthy pack, at this current
+function curveV(tSec,h){return vCell(1-tSec/(h*T100()),cRate(),h)*nCells()}
+function sAtV(vPack,h){const v=vPack/nCells(),C=cRate();if(vCell(1,C,h)<=v)return 1;if(vCell(0,C,h)>=v)return 0;let lo=0,hi=1;for(let i=0;i<50;i++){const mid=(lo+hi)/2;vCell(mid,C,h)<v?lo=mid:hi=mid}return(lo+hi)/2}
+const curveCut=h=>(1-sAtV(cutPack(),h))*h*T100();                  // seconds to cutoff on curve h
+const curveTimeAt=(vPack,h)=>(1-sAtV(vPack,h))*h*T100();
 
 function rows(){
   const rs=[...S.readings].sort((a,b)=>a.t-b.t);
@@ -306,13 +321,21 @@ function cutoffCross(rs){const c=cutPack();for(let i=0;i<rs.length;i++)if(rs[i].
 function level(rs){const l=rs[rs.length-1];if(!l)return 0;return l.v<=cutPack()?2:l.v<=warnPack()?1:0}
 
 /* ---------- formatting ---------- */
-function fmtE(sec){if(sec==null||!isFinite(sec))return'—';const neg=sec<0;sec=Math.abs(Math.round(sec));const h=Math.floor(sec/3600),m=Math.floor(sec%3600/60),s=sec%60;const mm=h?`${h}:${String(m).padStart(2,'0')}`:String(m);return(neg?'−':'')+mm+':'+String(s).padStart(2,'0')}
-function fmtClock(sec){sec=Math.max(0,Math.floor(sec));const h=Math.floor(sec/3600),m=Math.floor(sec%3600/60),s=sec%60;return(h?h+':'+String(m).padStart(2,'0'):String(m).padStart(2,'0'))+':'+String(s).padStart(2,'0')}
+const p2=x=>String(x).padStart(2,'0');
+function fmtE(sec){if(sec==null||!isFinite(sec))return'—';const neg=sec<0;sec=Math.abs(Math.round(sec));const d=Math.floor(sec/86400),h=Math.floor(sec%86400/3600),m=Math.floor(sec%3600/60),s=sec%60;
+  const body=d?`${d}d ${p2(h)}:${p2(m)}:${p2(s)}`:h?`${h}:${p2(m)}:${p2(s)}`:`${m}:${p2(s)}`;return(neg?'−':'')+body}
+function fmtClock(sec){sec=Math.max(0,Math.floor(sec));const d=Math.floor(sec/86400),h=Math.floor(sec%86400/3600),m=Math.floor(sec%3600/60),s=sec%60;return d?`${d}d ${p2(h)}:${p2(m)}`:h?`${h}:${p2(m)}:${p2(s)}`:`${p2(m)}:${p2(s)}`}
+/* human duration with auto units: 42s · 34m 12s · 5h 20m · 3d 4h */
+function fmtDur(sec){if(sec==null||!isFinite(sec))return'—';const neg=sec<0;sec=Math.abs(Math.round(sec));let o;
+  if(sec<60)o=sec+'s';else if(sec<3600)o=Math.floor(sec/60)+'m '+p2(sec%60)+'s';else if(sec<86400)o=Math.floor(sec/3600)+'h '+p2(Math.floor(sec%3600/60))+'m';else o=Math.floor(sec/86400)+'d '+Math.floor(sec%86400/3600)+'h';return(neg?'−':'')+o}
 function fmtT(t){const d=new Date(t);return[d.getHours(),d.getMinutes(),d.getSeconds()].map(x=>String(x).padStart(2,'0')).join(':')}
 const f=(x,d=2)=>x==null||!isFinite(x)?'—':x.toFixed(d);
 const sg=(x,d=2)=>x==null||!isFinite(x)?'—':(x>0?'+':x<0?'−':'')+Math.abs(x).toFixed(d);
 const num=s=>{if(s==null)return NaN;s=String(s).trim().replace(',','.');return s===''?NaN:Number(s)};
-function parseElapsed(s){s=String(s).trim();if(!s)return NaN;const neg=s[0]==='-'||s[0]==='−';if(neg)s=s.slice(1);const p=s.split(':').map(Number);if(p.some(isNaN))return NaN;let v=p.length===3?p[0]*3600+p[1]*60+p[2]:p.length===2?p[0]*60+p[1]:p[0]*60;return neg?-v:v}
+function parseElapsed(s){s=String(s).trim();if(!s)return NaN;const neg=s[0]==='-'||s[0]==='−';if(neg)s=s.slice(1).trim();
+  const u=s.match(/^([\d.]+)\s*(s|m|min|h|d)$/i);if(u){const v=Number(u[1])*{s:1,m:60,min:60,h:3600,d:86400}[u[2].toLowerCase()];return neg?-v:v}
+  let dd=0;const dm=s.match(/^(\d+)d\s*(.*)$/);if(dm){dd=Number(dm[1])*86400;s=dm[2]||'0:00'}
+  const p=s.split(':').map(Number);if(p.some(isNaN))return NaN;let v=dd+(p.length===3?p[0]*3600+p[1]*60+p[2]:p.length===2?p[0]*60+p[1]:p[0]*60);return neg?-v:v}
 function parseWall(s){s=String(s).trim();if(!/^\d{1,2}:\d{2}(:\d{2})?$/.test(s))return NaN;const st=startMs();let t=todayAt(s,st!=null?st:undefined);if(st!=null){if(t<st-12*3600e3)t+=86400e3;else if(t>st+12*3600e3)t-=86400e3}return t}
 
 /* ---------- audio / vibrate / wakelock ---------- */
@@ -444,7 +467,7 @@ for(const[id,k,t]of PF)$(id).addEventListener('change',e=>{const v=e.target.valu
 $('pCutPack').addEventListener('change',e=>{const n=num(e.target.value);if(n>0)P().cutCell=n/nCells();commit()});
 $('pWarn').addEventListener('change',e=>{const n=num(e.target.value);P().warn=n>0?n:null;commit()});
 $('pExp').addEventListener('change',e=>{const n=num(e.target.value);P().exp=n>0?n:null;commit()});
-$('pChem').addEventListener('change',e=>{const c=CHEM[e.target.value];P().chem=e.target.value;P().cells=c.cells;P().cutCell=c.cutCell;P().exp=null;P().warn=null;if(e.target.value==='lfp')P().refOn=false;commit();toast('Defaults applied for '+e.target.selectedOptions[0].text)});
+$('pChem').addEventListener('change',e=>{const c=CHEM[e.target.value];P().chem=e.target.value;P().cells=c.cells;P().cutCell=c.cutCell;P().exp=null;P().warn=null;commit();toast('Defaults applied for '+e.target.selectedOptions[0].text)});
 $('pDate').addEventListener('change',e=>{const v=e.target.value;if(!v||S.timer.start==null)return;const[y,m,d]=v.split('-').map(Number);const old=new Date(S.timer.start),nd=new Date(old);nd.setFullYear(y,m-1,d);const delta=nd.getTime()-old.getTime();snap();S.timer.start+=delta;S.readings.forEach(r=>r.t+=delta);S.timer.pauses.forEach(p=>{p.from+=delta;if(p.to!=null)p.to+=delta});commit()});
 
 /* ---------- render ---------- */
@@ -480,15 +503,14 @@ function render(){
   $('sRate').textContent=ft?sg(ft.m,3):'—';
   $('sRateSub').textContent=ft?`fit last ${ft.n}`:'need 2+ readings';
   const cp=cutPack();
-  if(ft&&ft.m<0&&last&&last.v>cp){const tc=(cp-ft.b)/ft.m;const nowE=curElapsed();$('sEta').textContent=fmtE((tc*60)-Math.max(nowE,last.e));$('sEtaSub').textContent=`cutoff at ~${fmtE(tc*60)}`}
-  else if(last&&last.v<=cp){$('sEta').textContent='0:00';$('sEtaSub').textContent='reached'}
+  if(ft&&ft.m<0&&last&&last.v>cp){const tc=(cp-ft.b)/ft.m;const nowE=curElapsed();$('sEta').textContent=fmtDur((tc*60)-Math.max(nowE,last.e));$('sEtaSub').textContent=`cutoff at ~${fmtDur(tc*60)}`}
+  else if(last&&last.v<=cp){$('sEta').textContent='0s';$('sEtaSub').textContent='reached'}
   else{$('sEta').textContent='—';$('sEtaSub').textContent=ft?'not falling':'linear fit'}
   const ah=P().cur*Math.max(0,curElapsed())/3600;
   $('sAh').textContent=f(ah,2);$('sAhSub').textContent=`of ${p.cap} Ah rated · ${f(ah/p.cap*100,0)}%`;
   // reference-based eta
-  const lead=p.chem!=='lfp';
-  if(last&&lead&&last.v>cp){const rt=refTimeAt(last.v),rc=refTimeAt(cp);
-    $('refEta').textContent=rt!=null&&rc!=null?`Reference-curve view: ${f(last.v)} V sits at ~${fmtE(rt*60)} on a healthy 1C curve (you're at ${fmtE(last.e)}) → ~${fmtE((rc-rt)*60)} left by that curve, which includes the knee.`:''}
+  if(last&&last.v>cp){const rt=curveTimeAt(last.v,1),rc=curveCut(1);
+    $('refEta').textContent=`Healthy-curve view: ${f(last.v)} V sits at ~${fmtDur(rt)} on the 100% curve at ${fC()} (you're at ${fmtDur(last.e)}) → ~${fmtDur(rc-rt)} left by that curve, which includes the knee.`}
   else $('refEta').textContent='';
   // table
   $('count').textContent=rs.length?`${rs.length} reading${rs.length>1?'s':''}`:'';
@@ -500,12 +522,13 @@ function render(){
   setVal('pName',p.name);setVal('pNotes',p.notes);setVal('pChem',p.chem);setVal('pTemp',p.temp);setVal('pCells',p.cells);setVal('pBlocks',p.blocks);
   setVal('pCap',p.cap);setVal('pCur',p.cur);setVal('pCutCell',+p.cutCell.toFixed(4));setVal('pCutPack',+cp.toFixed(2));
   setVal('pWarn',p.warn!=null?p.warn:'');$('pWarn').placeholder=f(warnPack());$('warnAuto').textContent=p.warn==null?'(auto)':'';
-  setVal('pExp',p.exp!=null?p.exp:'');$('pExp').placeholder=f(autoExp(),1);$('expAuto').textContent=p.exp==null?'(auto)':'';
+  setVal('pExp',p.exp!=null?p.exp:'');$('pExp').placeholder=autoExp()<100?f(autoExp(),1):f(autoExp(),0);$('expAuto').textContent=p.exp==null?'(auto)':'';
   setVal('pFitN',p.fitN);
   if(S.timer.start!=null){const d=new Date(S.timer.start);setVal('pDate',`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`)}
   $('cNom').textContent=`${nCells()} cells · ${f(nomPack(),1)} V nominal`;
-  $('cC').textContent=`${f(cRate(),2)} C`;
-  $('paramsSum').textContent=`${f(nomPack(),0)}V ${p.cap}Ah @ ${p.cur}A · cut ${f(cp)}V · exp ${f(expMin(),0)}m`;
+  $('cC').textContent=fC();
+  $('paramsSum').textContent=`${f(nomPack(),0)}V ${p.cap}Ah @ ${p.cur}A · cut ${f(cp)}V · exp ${fmtDur(expMin()*60)}`;
+  $('cExp').textContent='≈ '+fmtDur(expMin()*60);
   $('perBlock').checked=p.perBlock;$('remOn').checked=p.remOn;setVal('remSec',p.remSec);$('refOn').checked=p.refOn;
   buildBlockIns();updImb();
   renderSummary(rs);
@@ -525,7 +548,7 @@ function tick(){const T=S.timer,c=$('clock');
   c.className='clock'+(T.status==='paused'?' paused':T.status==='running'?'':' idle');
   const st=startMs();
   $('clocksub').textContent=T.status==='running'?`Running since ${fmtT(st)}`:T.status==='paused'?'Paused':T.status==='stopped'?`Stopped at ${fmtT(T.stoppedAt)}`:(S.readings.length?'Not running — showing last reading':'Not started');
-  if(T.status==='running'&&S.readings.length){const ft=fit(rows());if(ft&&ft.m<0){const tc=(cutPack()-ft.b)/ft.m;const l=S.readings.length&&rows().slice(-1)[0];if(l&&l.v>cutPack())$('sEta').textContent=fmtE(tc*60-curElapsed())}}
+  if(T.status==='running'&&S.readings.length){const ft=fit(rows());if(ft&&ft.m<0){const tc=(cutPack()-ft.b)/ft.m;const l=S.readings.length&&rows().slice(-1)[0];if(l&&l.v>cutPack())$('sEta').textContent=fmtDur(tc*60-curElapsed())}}
   const ah=P().cur*Math.max(0,curElapsed())/3600;$('sAh').textContent=f(ah,2);
 }
 let lastPrompt=Date.now();
@@ -549,42 +572,57 @@ function renderSummary(rs){
   <div class="verdict ${a.verdict[1]}">${a.verdict[0]}${a.reached?'':' (lower bound)'}</div>
   <div class="bar"><div style="width:${Math.min(100,a.pct).toFixed(0)}%;background:var(--${a.verdict[1]==='good'?'good':a.verdict[1]==='worn'?'warn':'bad'})"></div></div>
   <div class="stats">
-    <div class="stat"><div class="k">Runtime</div><div class="v">${fmtE(a.runtime)}</div><div class="s">${a.reached?'to '+f(cutPack())+' V (interp.)':'to last reading'}</div></div>
+    <div class="stat"><div class="k">Runtime</div><div class="v">${fmtDur(a.runtime)}</div><div class="s">${a.reached?'to '+f(cutPack())+' V (interp.)':'to last reading'}</div></div>
     <div class="stat"><div class="k">Delivered</div><div class="v">${f(a.ah,2)}Ah</div><div class="s">${f(a.ah/P().cap*100,0)}% of rated @20h</div></div>
-    <div class="stat"><div class="k">vs expected</div><div class="v">${f(a.pct,0)}%</div><div class="s">of ${f(expMin(),1)} min</div></div>
-    <div class="stat"><div class="k">Load</div><div class="v">${P().cur}A</div><div class="s">${f(cRate(),2)} C</div></div>
+    <div class="stat"><div class="k">vs expected</div><div class="v">${f(a.pct,0)}%</div><div class="s">of ${fmtDur(expMin()*60)}</div></div>
+    <div class="stat"><div class="k">Load</div><div class="v">${P().cur}A</div><div class="s">${fC()}</div></div>
   </div>
   <div class="caveat">≥70% Good · 30–70% Worn · &lt;30% Replace. Only valid if the battery was fully charged before the test.</div>`;
 }
 
 /* ---------- chart ---------- */
 const cv=$('chart');
+const TSTEPS=[1,2,5,10,15,30,60,120,300,600,900,1800,3600,7200,10800,21600,43200,86400,172800,604800,1209600,2592000];
+function tickLabel(t,step){const u=step<60?[1,'s']:step<3600?[60,'m']:step<86400?[3600,'h']:[86400,'d'];const v=t/u[0];return(Number.isInteger(v)?v:+v.toFixed(1))+u[1]}
 function draw(rs,ft){
   const dpr=window.devicePixelRatio||1,w=cv.clientWidth,h=cv.clientHeight;if(!w)return;
   cv.width=w*dpr;cv.height=h*dpr;const g=cv.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,w,h);
   const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-  const cp=cutPack(),wp=warnPack(),showRef=P().refOn&&P().chem!=='lfp';
-  const lastE=rs.length?rs[rs.length-1].e/60:0;
-  const xMax=Math.max(5,Math.ceil(Math.max(expMin()+3,showRef?37:0,lastE+2,curElapsed()/60+1)/5)*5);
-  let vs=rs.map(r=>r.v).concat([cp-0.4,wp]);if(showRef)vs.push(refPack(0));
+  const cp=cutPack(),wp=warnPack(),showRef=P().refOn;
+  const L=42,R=12,Tp=10,B=26,pw=w-L-R;
+  // x span in seconds
+  const lastE=rs.length?rs[rs.length-1].e:0;
+  let span=Math.max(60,expMin()*60*1.05,lastE*1.1,curElapsed()*1.05);
+  if(showRef)span=Math.max(span,curveCut(1)*1.08);
+  const maxTicks=Math.max(2,Math.floor(pw/58));
+  const step=TSTEPS.find(st=>span/st<=maxTicks)||Math.ceil(span/maxTicks/2592000)*2592000;
+  const xMax=Math.ceil(span/step)*step;
+  // y range
+  let vs=rs.map(r=>r.v).concat([cp-0.4,wp]);if(showRef)vs.push(curveV(0,1));
   let yMin=Math.floor(Math.min(...vs)*2)/2,yMax=Math.ceil((Math.max(...vs)+0.1)*2)/2;if(yMax-yMin<1)yMax=yMin+1;
-  const L=42,R=10,Tp=10,B=26,X=m=>L+(w-L-R)*m/xMax,Y=v=>Tp+(h-Tp-B)*(1-(v-yMin)/(yMax-yMin));
+  const X=t=>L+pw*t/xMax,Y=v=>Tp+(h-Tp-B)*(1-(v-yMin)/(yMax-yMin));
   g.font='11px system-ui';g.fillStyle=css('--muted');g.strokeStyle='#1f2a38';g.lineWidth=1;
-  const ys=(yMax-yMin)>4?1:0.5;
+  const yr=yMax-yMin,ys=yr>8?2:yr>4?1:0.5;
   g.textAlign='right';g.textBaseline='middle';
-  for(let v=yMin;v<=yMax+1e-9;v+=ys){g.beginPath();g.moveTo(L,Y(v));g.lineTo(w-R,Y(v));g.stroke();g.fillText(v.toFixed(ys<1?1:0),L-6,Y(v))}
-  const xs=xMax>60?10:5;g.textAlign='center';g.textBaseline='top';
-  for(let m=0;m<=xMax;m+=xs){g.beginPath();g.moveTo(X(m),Tp);g.lineTo(X(m),h-B);g.stroke();g.fillText(m+'′',X(m),h-B+6)}
+  for(let v=Math.ceil(yMin/ys)*ys;v<=yMax+1e-9;v+=ys){g.beginPath();g.moveTo(L,Y(v));g.lineTo(w-R,Y(v));g.stroke();g.fillText(v.toFixed(ys<1?1:0),L-6,Y(v))}
+  g.textAlign='center';g.textBaseline='top';
+  for(let t=0;t<=xMax+1e-6;t+=step){g.beginPath();g.moveTo(X(t),Tp);g.lineTo(X(t),h-B);g.stroke();g.fillText(tickLabel(t,step),X(t),h-B+6)}
   const hline=(v,col,lab)=>{g.save();g.strokeStyle=col;g.setLineDash([6,5]);g.lineWidth=1.5;g.beginPath();g.moveTo(L,Y(v));g.lineTo(w-R,Y(v));g.stroke();g.restore();g.fillStyle=col;g.textAlign='right';g.textBaseline='bottom';g.fillText(lab+' '+v.toFixed(2),w-R-2,Y(v)-2)};
   hline(wp,css('--warn'),'warn');hline(cp,css('--bad'),'cutoff');
-  if(showRef){g.save();g.strokeStyle=css('--ref');g.setLineDash([3,4]);g.lineWidth=2;g.beginPath();
-    const b=P().blocks*P().cells/6;REF.forEach(([m,v],i)=>{const x=X(m),y=Y(v*b);i?g.lineTo(x,y):g.moveTo(x,y)});g.stroke();g.restore();
-    g.fillStyle=css('--ref');g.textAlign='left';g.textBaseline='bottom';g.fillText('approx. reference',X(1)+4,Y(refPack(1))-4)}
-  if(ft&&rs.length){g.save();g.strokeStyle=css('--accent2');g.setLineDash([2,4]);g.lineWidth=1.5;const x0=ft.x0,x1=ft.m<0?Math.min(xMax,(yMin-ft.b)/ft.m):xMax;
-    g.beginPath();g.moveTo(X(x0),Y(ft.m*x0+ft.b));g.lineTo(X(x1),Y(ft.m*x1+ft.b));g.stroke();g.restore()}
-  if(rs.length){g.strokeStyle=css('--accent');g.lineWidth=2.5;g.lineJoin='round';g.beginPath();rs.forEach((r,i)=>{const x=X(r.e/60),y=Y(r.v);i?g.lineTo(x,y):g.moveTo(x,y)});g.stroke();
-    rs.forEach(r=>{g.fillStyle=r.v<=cp?css('--bad'):r.v<=wp?css('--warn'):css('--accent');g.beginPath();g.arc(X(r.e/60),Y(r.v),3.5,0,7);g.fill()})}
-  const ne=curElapsed()/60;if(S.timer.status==='running'&&ne>=0&&ne<=xMax){g.strokeStyle='rgba(255,255,255,.25)';g.beginPath();g.moveTo(X(ne),Tp);g.lineTo(X(ne),h-B);g.stroke()}
+  if(showRef){
+    g.save();g.beginPath();g.rect(L,Tp,pw,h-Tp-B);g.clip();
+    const labels=[];
+    HEALTH.forEach((hh,k)=>{const end=hh*T100(),tc=curveCut(hh);g.strokeStyle=css('--ref');g.globalAlpha=1-k*0.14;g.setLineDash(hh===1?[]:[4,4]);g.lineWidth=hh===1?2:1.4;g.beginPath();
+      const N=160;for(let i=0;i<=N;i++){const t=Math.min(end,xMax)*i/N,v=curveV(t,hh);const x=X(t),y=Y(Math.max(v,yMin-1));i?g.lineTo(x,y):g.moveTo(x,y);if(v<yMin)break}
+      g.stroke();if(tc<=xMax)labels.push([X(tc),Y(cp),Math.round(hh*100)+'%',g.globalAlpha])});
+    g.restore();g.font='10px system-ui';g.textBaseline='top';g.textAlign='center';let lastX=-1e9;
+    labels.sort((a,b)=>a[0]-b[0]).forEach(([x,y,t,al])=>{if(x-lastX<26)return;lastX=x;g.globalAlpha=al;g.fillStyle=css('--ref');g.fillText(t,Math.min(w-R-10,Math.max(L+10,x)),y+3)});
+    g.globalAlpha=1;g.font='11px system-ui'}
+  if(ft&&rs.length){g.save();g.strokeStyle=css('--accent2');g.setLineDash([2,4]);g.lineWidth=1.5;const x0=ft.x0,xm=xMax/60,x1=ft.m<0?Math.min(xm,(yMin-ft.b)/ft.m):xm;
+    g.beginPath();g.moveTo(X(x0*60),Y(ft.m*x0+ft.b));g.lineTo(X(x1*60),Y(ft.m*x1+ft.b));g.stroke();g.restore()}
+  if(rs.length){g.strokeStyle=css('--accent');g.lineWidth=2.5;g.lineJoin='round';g.beginPath();rs.forEach((r,i)=>{const x=X(r.e),y=Y(r.v);i?g.lineTo(x,y):g.moveTo(x,y)});g.stroke();
+    rs.forEach(r=>{g.fillStyle=r.v<=cp?css('--bad'):r.v<=wp?css('--warn'):css('--accent');g.beginPath();g.arc(X(r.e),Y(r.v),3.5,0,7);g.fill()})}
+  const ne=curElapsed();if(S.timer.status==='running'&&ne>=0&&ne<=xMax){g.strokeStyle='rgba(255,255,255,.25)';g.beginPath();g.moveTo(X(ne),Tp);g.lineTo(X(ne),h-B);g.stroke()}
 }
 let rz;window.addEventListener('resize',()=>{clearTimeout(rz);rz=setTimeout(render,120)});
 
@@ -599,10 +637,10 @@ $('btnJson').onclick=()=>{download(`discharge-${stamp()}.json`,JSON.stringify({a
 $('btnImport').onclick=()=>$('fileIn').click();
 $('fileIn').onchange=e=>{const file=e.target.files[0];if(!file)return;const rd=new FileReader();rd.onload=()=>{try{const o=JSON.parse(rd.result);if(!o.params||!o.timer||!Array.isArray(o.readings))throw 0;snap();S=merge(o);delete S.app;delete S.v;delete S.exported;S.nextId=Math.max(S.nextId||1,...S.readings.map(r=>r.id+1));$('blockIns').innerHTML='';commit();toast('Imported '+S.readings.length+' readings')}catch(err){toast('Not a valid export file',true)}};rd.readAsText(file);e.target.value=''};
 function summaryText(){const rs=rows(),p=P(),a=analysis(rs),ft=fit(rs);
-  let s=`${p.name||'Battery discharge test'}\n${p.notes?p.notes+'\n':''}${f(nomPack(),0)} V ${p.chem.toUpperCase()} (${p.blocks}×${p.cells} cells), ${p.cap} Ah @20h, load ${p.cur} A (${f(cRate(),2)} C)\nCutoff ${f(cutPack())} V (${f(p.cutCell,3)} V/cell), expected ~${f(expMin(),0)} min${p.temp?`, ambient ${p.temp} °C`:''}\nStart ${startMs()?new Date(startMs()).toLocaleString():'—'}\n\n`;
+  let s=`${p.name||'Battery discharge test'}\n${p.notes?p.notes+'\n':''}${f(nomPack(),0)} V ${p.chem.toUpperCase()} (${p.blocks}×${p.cells} cells), ${p.cap} Ah @20h, load ${p.cur} A (${fC()})\nCutoff ${f(cutPack())} V (${f(p.cutCell,3)} V/cell), expected ~${fmtDur(expMin()*60)}${p.temp?`, ambient ${p.temp} °C`:''}\nStart ${startMs()?new Date(startMs()).toLocaleString():'—'}\n\n`;
   s+=rs.map(r=>`${fmtT(r.t)}  ${fmtE(r.e).padStart(6)}  ${f(r.v)} V  ${f(r.vc,3)} V/cell  ${sg(r.rate)} V/min${r.b?'  ['+r.b.map(x=>x==null?'—':f(x)).join('/')+']':''}`).join('\n');
-  if(a)s+=`\n\nResult: ${a.verdict[0]}${a.reached?'':' (stopped before cutoff, lower bound)'} — runtime ${fmtE(a.runtime)}, ${f(a.ah,2)} Ah, ${f(a.pct,0)}% of expected.\n(Only valid if fully charged before the test.)`;
-  else if(ft&&ft.m<0)s+=`\n\nTrend ${sg(ft.m,3)} V/min; linear cutoff ETA at ~${fmtE((cutPack()-ft.b)/ft.m*60)} elapsed (optimistic — lead-acid knee).`;
+  if(a)s+=`\n\nResult: ${a.verdict[0]}${a.reached?'':' (stopped before cutoff, lower bound)'} — runtime ${fmtDur(a.runtime)}, ${f(a.ah,2)} Ah, ${f(a.pct,0)}% of expected.\n(Only valid if fully charged before the test.)`;
+  else if(ft&&ft.m<0)s+=`\n\nTrend ${sg(ft.m,3)} V/min; linear cutoff ETA at ~${fmtDur((cutPack()-ft.b)/ft.m*60)} elapsed (optimistic — lead-acid knee).`;
   return s}
 $('btnCopy').onclick=async()=>{const t=summaryText();try{await navigator.clipboard.writeText(t);toast('Copied')}catch(e){
   modal(`<h3>Copy summary</h3><textarea rows="12" style="font:12px var(--mono)" readonly>${esc(t)}</textarea><div class="row"><button data-x>Close</button></div>`,m=>{const ta=m.querySelector('textarea');ta.focus();ta.select();m.querySelector('[data-x]').onclick=closeModal})}};
