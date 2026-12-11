@@ -71,6 +71,15 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--accent2);outline
 .stat .v{font:700 24px/1.2 var(--mono);font-variant-numeric:tabular-nums;margin-top:2px}
 .stat .s{font-size:12px;color:var(--muted);margin-top:2px}
 .caveat{font-size:12px;color:var(--muted);margin-top:8px}
+.hfit{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+.hhead{display:flex;align-items:center;gap:8px}.hhead .k{flex:1;font-size:11px;text-transform:uppercase;letter-spacing:1px;color:var(--muted)}
+.htext{font:600 15px/1.35 system-ui;margin:4px 0 6px}
+.conf{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.6px;padding:3px 8px;border-radius:999px;background:var(--panel2);border:1px solid var(--line);color:var(--muted)}
+.conf.high{color:var(--good);border-color:#2b4a37}.conf.medium{color:var(--warn);border-color:#5c4613}.conf.low{color:#ff8792;border-color:#6b1d27}
+#hchart{height:96px}
+.s0row[hidden]{display:none}
+.s0row{display:flex;align-items:center;gap:10px;margin-top:8px;font-size:14px;color:var(--muted)}
+.s0row input{flex:1;min-height:0;padding:0;accent-color:var(--accent2)}.s0row b{min-width:44px;text-align:right;color:var(--text)}
 canvas{width:100%;height:300px;display:block;touch-action:pan-y}
 .legend{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-top:8px}
 .legend i{display:inline-block;width:16px;height:3px;vertical-align:middle;margin-right:5px;border-radius:2px}
@@ -171,12 +180,20 @@ footer{color:var(--muted);font-size:12px;text-align:center;padding:10px}
   <section class="card">
     <div class="stats">
       <div class="stat"><div class="k">Last</div><div class="v" id="sLast">—</div><div class="s" id="sLastSub">&nbsp;</div></div>
-      <div class="stat"><div class="k">ΔV/min</div><div class="v" id="sRate">—</div><div class="s" id="sRateSub">fit last N</div></div>
-      <div class="stat"><div class="k">To cutoff</div><div class="v" id="sEta">—</div><div class="s" id="sEtaSub">linear fit</div></div>
+      <div class="stat"><div class="k">ΔV/min</div><div class="v" id="sRate">—</div><div class="s" id="sRateSub">slope last N</div></div>
+      <div class="stat"><div class="k">To cutoff</div><div class="v" id="sEta">—</div><div class="s" id="sEtaSub">chemistry fit</div></div>
       <div class="stat"><div class="k">Ah out</div><div class="v" id="sAh">—</div><div class="s" id="sAhSub">&nbsp;</div></div>
     </div>
-    <div class="caveat" id="refEta"></div>
-    <div class="caveat">Lead-acid voltage drops off a knee near the end — the linear estimate gets optimistic late in the test.</div>
+    <div class="hfit">
+      <div class="hhead"><span class="k">Health estimate</span><span id="hConf" class="conf"></span></div>
+      <div id="hText" class="htext">Needs 3+ readings</div>
+      <canvas id="hchart"></canvas>
+      <div class="toggles" style="margin-top:6px">
+        <label><input type="checkbox" id="autoS0"> Auto-guess starting charge</label>
+      </div>
+      <div id="s0Row" class="s0row" hidden><span>Start charge</span><input type="range" id="s0" min="5" max="100" step="1"><b id="s0Val" class="mono"></b></div>
+    </div>
+    <div class="caveat">Fits the chemistry model (health × starting charge) to every reading, so a partial run still counts. Curve shape is approximate; confidence grows as readings follow it, especially into the knee.</div>
   </section>
 
   <section class="card">
@@ -185,7 +202,7 @@ footer{color:var(--muted);font-size:12px;text-align:center;padding:10px}
     <div class="legend">
       <span><i style="background:var(--accent)"></i>measured</span>
       <span><i style="background:var(--ref)"></i>approx % health</span>
-      <span><i style="background:var(--accent2)"></i>fit</span>
+      <span><i style="background:var(--accent2)"></i>chemistry fit</span>
       <span><i style="background:var(--warn)"></i>warning</span>
       <span><i style="background:var(--bad)"></i>cutoff</span>
     </div>
@@ -256,7 +273,7 @@ const HEALTH=[1,0.8,0.6,0.4,0.2];
 const SEED=[['10:26:30',23.25],['10:27:30',23.12],['10:28:30',23.06],['10:29:30',23.03],['10:30:30',22.98]];
 
 function defaults(){
-  return {id:uid(),created:Date.now(),params:{name:'',notes:'',chem:'agm',cells:6,blocks:2,cap:9,cur:9,cutCell:1.67,warn:null,exp:null,temp:'',fitN:5,perBlock:false,remOn:false,remSec:60,refOn:true},
+  return {id:uid(),created:Date.now(),params:{name:'',notes:'',chem:'agm',cells:6,blocks:2,cap:9,cur:9,cutCell:1.67,warn:null,exp:null,temp:'',fitN:5,autoS0:true,s0:100,perBlock:false,remOn:false,remSec:60,refOn:true},
     timer:{status:'idle',start:null,pauses:[],stoppedAt:null,offset:0},readings:[],alert:0,nextId:1};
 }
 function uid(){return Date.now().toString(36)+Math.random().toString(36).slice(2,7)}
@@ -310,6 +327,34 @@ function curveV(tSec,h){return vCell(1-tSec/(h*T100()),cRate(),h)*nCells()}
 function sAtV(vPack,h){const v=vPack/nCells(),C=cRate();if(vCell(1,C,h)<=v)return 1;if(vCell(0,C,h)>=v)return 0;let lo=0,hi=1;for(let i=0;i<50;i++){const mid=(lo+hi)/2;vCell(mid,C,h)<v?lo=mid:hi=mid}return(lo+hi)/2}
 const curveCut=h=>(1-sAtV(cutPack(),h))*h*T100();                  // seconds to cutoff on curve h
 const curveTimeAt=(vPack,h)=>(1-sAtV(vPack,h))*h*T100();
+/* chemistry fit: grid over health h (5–130%) × starting charge s0 (5–100%, or fixed by slider).
+   Profile SSE over s0 for each h → approximate posterior over health (σ floored at 6 mV/cell, inflated for correlated model error). */
+const HGRID=Array.from({length:126},(_,i)=>(i+5)/100);
+let fitCache={key:null,val:null};
+function chemFit(rs){
+  const p=P(),fixed=p.autoS0?null:p.s0/100;
+  const key=JSON.stringify([rs.map(r=>[Math.round(r.e),r.v]),p.chem,p.cells,p.blocks,p.cap,p.cur,p.exp,fixed]);
+  if(fitCache.key===key)return fitCache.val;
+  let val=null;
+  let pts=rs.filter(r=>r.e>=0).map(r=>({e:r.e,v:r.v}));
+  if(pts.length>=3){
+    if(pts.length>150){const k=pts.length/150;pts=Array.from({length:150},(_,i)=>pts[Math.floor(i*k)])}
+    const C=cRate(),N=nCells(),T=T100();
+    const S0=fixed!=null?[fixed]:Array.from({length:96},(_,i)=>(i+5)/100);
+    const prof=HGRID.map(h=>{let best=Infinity,bs=null;const hT=h*T;
+      for(const s0 of S0){let sse=0;for(const r of pts){const d=vCell(s0-r.e/hT,C,h)*N-r.v;sse+=d*d;if(sse>=best)break}if(sse<best){best=sse;bs=s0}}
+      return{h,sse:best,s0:bs}});
+    let bi=0;prof.forEach((q,i)=>{if(q.sse<prof[bi].sse)bi=i});const b=prof[bi],n=pts.length;
+    const sig=Math.max(0.006*N,Math.sqrt(b.sse/n)),k=Math.max(1,n/10);
+    const w=prof.map(q=>Math.exp(-(q.sse-b.sse)/(2*sig*sig*k)));const tot=w.reduce((a,x)=>a+x,0);const pd=w.map(x=>x/tot);
+    let c=0,lo=null,hi=null;pd.forEach((x,i)=>{c+=x;if(lo==null&&c>=0.16)lo=HGRID[i];if(hi==null&&c>=0.84)hi=HGRID[i]});
+    const wid=hi-lo,conf=n>=8&&wid<=0.12?'high':n>=4&&wid<=0.3?'medium':'low';
+    const tCut=(b.s0-sAtV(cutPack(),b.h))*b.h*T;
+    val={h:b.h,s0:b.s0,lo,hi,conf,rms:Math.sqrt(b.sse/n),pd,n,tCut,fixed:fixed!=null};
+  }
+  fitCache={key,val};return val;
+}
+const fitV=(mf,t)=>vCell(mf.s0-t/(mf.h*T100()),cRate(),mf.h)*nCells();
 
 function rows(){
   const rs=[...S.readings].sort((a,b)=>a.t-b.t);
@@ -508,17 +553,16 @@ function render(){
   $('sLast').textContent=last?f(last.v)+'V':'—';
   $('sLastSub').textContent=last?`${f(last.vb)} /blk · ${f(last.vc,3)} /cell`:' ';
   $('sRate').textContent=ft?sg(ft.m,3):'—';
-  $('sRateSub').textContent=ft?`fit last ${ft.n}`:'need 2+ readings';
+  $('sRateSub').textContent=ft?`slope last ${ft.n}`:'need 2+ readings';
   const cp=cutPack();
-  if(ft&&ft.m<0&&last&&last.v>cp){const tc=(cp-ft.b)/ft.m;const nowE=curElapsed();$('sEta').textContent=fmtDur((tc*60)-Math.max(nowE,last.e));$('sEtaSub').textContent=`cutoff at ~${fmtDur(tc*60)}`}
+  const mf=chemFit(rs);
+  if(mf&&last&&last.v>cp){$('sEta').textContent=fmtDur(mf.tCut-Math.max(curElapsed(),last.e));$('sEtaSub').textContent=`cutoff at ~${fmtDur(mf.tCut)} · fit`}
   else if(last&&last.v<=cp){$('sEta').textContent='0s';$('sEtaSub').textContent='reached'}
-  else{$('sEta').textContent='—';$('sEtaSub').textContent=ft?'not falling':'linear fit'}
+  else{$('sEta').textContent='—';$('sEtaSub').textContent='needs 3+ readings'}
+  renderHealth(mf);
   const ah=P().cur*Math.max(0,curElapsed())/3600;
   $('sAh').textContent=f(ah,2);$('sAhSub').textContent=`of ${p.cap} Ah rated · ${f(ah/p.cap*100,0)}%`;
   // reference-based eta
-  if(last&&last.v>cp){const rt=curveTimeAt(last.v,1),rc=curveCut(1);
-    $('refEta').textContent=`Healthy-curve view: ${f(last.v)} V sits at ~${fmtDur(rt)} on the 100% curve at ${fC()} (you're at ${fmtDur(last.e)}) → ~${fmtDur(rc-rt)} left by that curve, which includes the knee.`}
-  else $('refEta').textContent='';
   // table
   $('count').textContent=rs.length?`${rs.length} reading${rs.length>1?'s':''}`:'';
   const W=warnPack();
@@ -539,7 +583,7 @@ function render(){
   $('perBlock').checked=p.perBlock;$('remOn').checked=p.remOn;setVal('remSec',p.remSec);$('refOn').checked=p.refOn;
   buildBlockIns();updImb();
   renderSummary(rs);
-  draw(rs,ft);
+  draw(rs,mf);
 }
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 $('tbody').addEventListener('click',e=>{const ed=e.target.closest('[data-e]'),de=e.target.closest('[data-d]');
@@ -555,13 +599,42 @@ function tick(){const T=S.timer,c=$('clock');
   c.className='clock'+(T.status==='paused'?' paused':T.status==='running'?'':' idle');
   const st=startMs();
   $('clocksub').textContent=T.status==='running'?`Running since ${fmtT(st)}`:T.status==='paused'?'Paused':T.status==='stopped'?`Stopped at ${fmtT(T.stoppedAt)}`:(S.readings.length?'Not running — showing last reading':'Not started');
-  if(T.status==='running'&&S.readings.length){const ft=fit(rows());if(ft&&ft.m<0){const tc=(cutPack()-ft.b)/ft.m;const l=S.readings.length&&rows().slice(-1)[0];if(l&&l.v>cutPack())$('sEta').textContent=fmtDur(tc*60-curElapsed())}}
+  if(T.status==='running'&&S.readings.length){const rs=rows(),mf=chemFit(rs),l=rs[rs.length-1];if(mf&&l.v>cutPack())$('sEta').textContent=fmtDur(mf.tCut-Math.max(curElapsed(),l.e))}
   const ah=P().cur*Math.max(0,curElapsed())/3600;$('sAh').textContent=f(ah,2);
 }
 let lastPrompt=Date.now();
 setInterval(()=>{tick();
   if(S.timer.status==='running'&&P().remOn){const lastT=Math.max(lastPrompt,...S.readings.map(r=>r.t));if(Date.now()-lastT>=P().remSec*1000){lastPrompt=Date.now();ALARMS.remind();toast('Next reading')}}
 },500);
+
+/* ---------- health estimate panel ---------- */
+const pc=x=>Math.round(x*100)+'%';
+function renderHealth(mf){
+  const p=P();$('autoS0').checked=p.autoS0;$('s0Row').hidden=p.autoS0;setVal('s0',p.s0);$('s0Val').textContent=p.s0+'%';
+  const cf=$('hConf');
+  if(!mf){$('hText').textContent='Needs 3+ readings';cf.className='conf';cf.textContent='—';drawHealth(null);return}
+  $('hText').innerHTML=`~${pc(mf.h)} health <span class="muted" style="font-weight:400">(${pc(mf.lo)}–${pc(mf.hi)})</span> · ${mf.fixed?'start set to':'started ~'}${pc(mf.s0)} charged`;
+  cf.className='conf '+mf.conf;cf.textContent=mf.conf+' confidence';
+  drawHealth(mf);
+}
+function drawHealth(mf){
+  const c=$('hchart'),dpr=window.devicePixelRatio||1,w=c.clientWidth,h=c.clientHeight;if(!w)return;
+  c.width=w*dpr;c.height=h*dpr;const g=c.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,w,h);
+  const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const L=8,R=8,T=6,B=18,X=x=>L+(w-L-R)*x/1.3,base=h-B;
+  g.font='10px system-ui';g.fillStyle=css('--muted');g.textAlign='center';g.textBaseline='top';g.strokeStyle='#1f2a38';
+  for(let x=0;x<=1.3001;x+=0.2){g.beginPath();g.moveTo(X(x),T);g.lineTo(X(x),base);g.stroke();g.fillText(Math.round(x*100)+'%',X(x),base+4)}
+  [[0.3,css('--bad')],[0.7,css('--warn')]].forEach(([x,col])=>{g.save();g.strokeStyle=col;g.globalAlpha=.5;g.setLineDash([3,3]);g.beginPath();g.moveTo(X(x),T);g.lineTo(X(x),base);g.stroke();g.restore()});
+  g.strokeStyle=css('--line');g.beginPath();g.moveTo(L,base);g.lineTo(w-R,base);g.stroke();
+  if(!mf)return;
+  const mx=Math.max(...mf.pd),Y=v=>base-(base-T)*v/mx,ac=css('--accent2');
+  g.save();g.fillStyle=ac;g.globalAlpha=.15;g.fillRect(X(mf.lo),T,X(mf.hi)-X(mf.lo),base-T);g.restore();
+  g.beginPath();g.moveTo(X(HGRID[0]),base);mf.pd.forEach((v,i)=>g.lineTo(X(HGRID[i]),Y(v)));g.lineTo(X(HGRID[HGRID.length-1]),base);g.closePath();
+  g.save();g.globalAlpha=.35;g.fillStyle=ac;g.fill();g.restore();g.strokeStyle=ac;g.lineWidth=1.5;g.stroke();
+  g.strokeStyle=css('--text');g.lineWidth=1.5;g.beginPath();g.moveTo(X(mf.h),T);g.lineTo(X(mf.h),base);g.stroke();
+}
+$('autoS0').onchange=e=>{P().autoS0=e.target.checked;commit()};
+$('s0').addEventListener('input',e=>{P().s0=+e.target.value;$('s0Val').textContent=P().s0+'%';clearTimeout(window._s0t);window._s0t=setTimeout(commit,60)});
 
 /* ---------- summary ---------- */
 function analysis(rs){
@@ -584,14 +657,15 @@ function renderSummary(rs){
     <div class="stat"><div class="k">vs expected</div><div class="v">${f(a.pct,0)}%</div><div class="s">of ${fmtDur(expMin()*60)}</div></div>
     <div class="stat"><div class="k">Load</div><div class="v">${P().cur}A</div><div class="s">${fC()}</div></div>
   </div>
-  <div class="caveat">≥70% Good · 30–70% Worn · &lt;30% Replace. Only valid if the battery was fully charged before the test.</div>`;
+  ${(()=>{const mf=chemFit(rs);return mf?`<div class="caveat" style="font-size:14px;color:var(--text)">Chemistry fit: ~${pc(mf.h)} health (${pc(mf.lo)}–${pc(mf.hi)}, ${mf.conf} confidence), ${mf.fixed?'start set to':'started ~'}${pc(mf.s0)} charged.</div>`:''})()}
+  <div class="caveat">Runtime verdict: ≥70% Good · 30–70% Worn · &lt;30% Replace, valid only if fully charged at start — the chemistry fit doesn't need that.</div>`;
 }
 
 /* ---------- chart ---------- */
 const cv=$('chart');
 const TSTEPS=[1,2,5,10,15,30,60,120,300,600,900,1800,3600,7200,10800,21600,43200,86400,172800,604800,1209600,2592000];
 function tickLabel(t,step){const u=step<60?[1,'s']:step<3600?[60,'m']:step<86400?[3600,'h']:[86400,'d'];const v=t/u[0];return(Number.isInteger(v)?v:+v.toFixed(1))+u[1]}
-function draw(rs,ft){
+function draw(rs,mf){
   const dpr=window.devicePixelRatio||1,w=cv.clientWidth,h=cv.clientHeight;if(!w)return;
   cv.width=w*dpr;cv.height=h*dpr;const g=cv.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,w,h);
   const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
@@ -601,6 +675,7 @@ function draw(rs,ft){
   const lastE=rs.length?rs[rs.length-1].e:0;
   let span=Math.max(60,expMin()*60*1.05,lastE*1.1,curElapsed()*1.05);
   if(showRef)span=Math.max(span,curveCut(1)*1.08);
+  if(mf&&isFinite(mf.tCut))span=Math.max(span,Math.min(mf.tCut*1.08,expMin()*60*1.6));
   const maxTicks=Math.max(2,Math.floor(pw/58));
   const step=TSTEPS.find(st=>span/st<=maxTicks)||Math.ceil(span/maxTicks/2592000)*2592000;
   const xMax=Math.ceil(span/step)*step;
@@ -625,8 +700,9 @@ function draw(rs,ft){
     g.restore();g.font='10px system-ui';g.textBaseline='top';g.textAlign='center';let lastX=-1e9;
     labels.sort((a,b)=>a[0]-b[0]).forEach(([x,y,t,al])=>{if(x-lastX<26)return;lastX=x;g.globalAlpha=al;g.fillStyle=css('--ref');g.fillText(t,Math.min(w-R-10,Math.max(L+10,x)),y+3)});
     g.globalAlpha=1;g.font='11px system-ui'}
-  if(ft&&rs.length){g.save();g.strokeStyle=css('--accent2');g.setLineDash([2,4]);g.lineWidth=1.5;const x0=ft.x0,xm=xMax/60,x1=ft.m<0?Math.min(xm,(yMin-ft.b)/ft.m):xm;
-    g.beginPath();g.moveTo(X(x0*60),Y(ft.m*x0+ft.b));g.lineTo(X(x1*60),Y(ft.m*x1+ft.b));g.stroke();g.restore()}
+  if(mf){g.save();g.beginPath();g.rect(L,Tp,pw,h-Tp-B);g.clip();g.strokeStyle=css('--accent2');g.setLineDash([3,4]);g.lineWidth=2;g.beginPath();
+    const end=Math.min(xMax,mf.s0*mf.h*T100()),Nn=200;for(let i=0;i<=Nn;i++){const t=end*i/Nn,v=fitV(mf,t);const x=X(t),y=Y(Math.max(v,yMin-1));i?g.lineTo(x,y):g.moveTo(x,y);if(v<yMin)break}
+    g.stroke();g.restore()}
   if(rs.length){g.strokeStyle=css('--accent');g.lineWidth=2.5;g.lineJoin='round';g.beginPath();rs.forEach((r,i)=>{const x=X(r.e),y=Y(r.v);i?g.lineTo(x,y):g.moveTo(x,y)});g.stroke();
     rs.forEach(r=>{g.fillStyle=r.v<=cp?css('--bad'):r.v<=wp?css('--warn'):css('--accent');g.beginPath();g.arc(X(r.e),Y(r.v),3.5,0,7);g.fill()})}
   const ne=curElapsed();if(S.timer.status==='running'&&ne>=0&&ne<=xMax){g.strokeStyle='rgba(255,255,255,.25)';g.beginPath();g.moveTo(X(ne),Tp);g.lineTo(X(ne),h-B);g.stroke()}
@@ -643,11 +719,12 @@ $('btnCsv').onclick=()=>{const rs=rows();const nb=P().blocks;
 $('btnJson').onclick=()=>{download(`discharge-${stamp()}.json`,JSON.stringify({app:'battery-discharge-logger',v:1,exported:new Date().toISOString(),...S},null,2),'application/json');toast('JSON exported')};
 $('btnImport').onclick=()=>$('fileIn').click();
 $('fileIn').onchange=e=>{const file=e.target.files[0];if(!file)return;const rd=new FileReader();rd.onload=()=>{try{const o=JSON.parse(rd.result);if(!o.params||!o.timer||!Array.isArray(o.readings))throw 0;archiveCurrent();S=merge(o);delete S.app;delete S.v;delete S.exported;delete S.archive;if(ARCH.some(r=>r.id===S.id))S.id=uid();undoStack=[];$('blockIns').innerHTML='';commit();toast('Imported '+S.readings.length+' readings')}catch(err){toast('Not a valid export file',true)}};rd.readAsText(file);e.target.value=''};
-function summaryText(){const rs=rows(),p=P(),a=analysis(rs),ft=fit(rs);
+function summaryText(){const rs=rows(),p=P(),a=analysis(rs);
   let s=`${p.name||'Battery discharge test'}\n${p.notes?p.notes+'\n':''}${f(nomPack(),0)} V ${p.chem.toUpperCase()} (${p.blocks}×${p.cells} cells), ${p.cap} Ah @20h, load ${p.cur} A (${fC()})\nCutoff ${f(cutPack())} V (${f(p.cutCell,3)} V/cell), expected ~${fmtDur(expMin()*60)}${p.temp?`, ambient ${p.temp} °C`:''}\nStart ${startMs()?new Date(startMs()).toLocaleString():'—'}\n\n`;
   s+=rs.map(r=>`${fmtT(r.t)}  ${fmtE(r.e).padStart(6)}  ${f(r.v)} V  ${f(r.vc,3)} V/cell  ${sg(r.rate)} V/min${r.b?'  ['+r.b.map(x=>x==null?'—':f(x)).join('/')+']':''}`).join('\n');
   if(a)s+=`\n\nResult: ${a.verdict[0]}${a.reached?'':' (stopped before cutoff, lower bound)'} — runtime ${fmtDur(a.runtime)}, ${f(a.ah,2)} Ah, ${f(a.pct,0)}% of expected.\n(Only valid if fully charged before the test.)`;
-  else if(ft&&ft.m<0)s+=`\n\nTrend ${sg(ft.m,3)} V/min; linear cutoff ETA at ~${fmtDur((cutPack()-ft.b)/ft.m*60)} elapsed (optimistic — lead-acid knee).`;
+  const mf=chemFit(rs);
+  if(mf)s+=`\n\nChemistry fit: ~${pc(mf.h)} health (${pc(mf.lo)}–${pc(mf.hi)}, ${mf.conf} confidence), ${mf.fixed?'start set to':'started ~'}${pc(mf.s0)} charged${a?'':`; cutoff predicted at ~${fmtDur(mf.tCut)} elapsed`}.`;
   return s}
 $('btnCopy').onclick=async()=>{const t=summaryText();try{await navigator.clipboard.writeText(t);toast('Copied')}catch(e){
   modal(`<h3>Copy summary</h3><textarea rows="12" style="font:12px var(--mono)" readonly>${esc(t)}</textarea><div class="row"><button data-x>Close</button></div>`,m=>{const ta=m.querySelector('textarea');ta.focus();ta.select();m.querySelector('[data-x]').onclick=closeModal})}};
